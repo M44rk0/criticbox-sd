@@ -1,6 +1,9 @@
+import logging
 import os
 import sqlite3
 import tempfile
+import threading
+from collections.abc import Callable
 from urllib.parse import quote_plus
 
 from sqlalchemy import Engine, create_engine, event
@@ -99,7 +102,11 @@ def create_service_engine(url: str, *, unix_socket: str = "") -> Engine:
 
         return engine
 
-    connect_args = {"unix_socket": unix_socket} if unix_socket else {}
+    connect_args: dict[str, str | int] = {
+        "connect_timeout": int(os.getenv("DB_CONNECT_TIMEOUT", "3")),
+    }
+    if unix_socket:
+        connect_args["unix_socket"] = unix_socket
     return create_engine(
         url,
         pool_pre_ping=True,
@@ -108,3 +115,43 @@ def create_service_engine(url: str, *, unix_socket: str = "") -> Engine:
         max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "2")),
         connect_args=connect_args,
     )
+
+
+class LazySchemaInitializer:
+    """Controla inicialização preguiçosa e thread-safe do schema por URL de banco."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._initialized_urls: set[str] = set()
+
+    def mark_initialized(self, url: str) -> None:
+        with self._lock:
+            self._initialized_urls.add(url)
+
+    def ensure_initialized(self, url: str, init_fn: Callable[[], None]) -> None:
+        if url in self._initialized_urls:
+            return
+        with self._lock:
+            if url in self._initialized_urls:
+                return
+            init_fn()
+            self._initialized_urls.add(url)
+
+
+def try_init_service_db(
+    init_fn: Callable[[], None],
+    service_name: str,
+    service_logger: logging.Logger,
+) -> bool:
+    """Tenta inicializar o schema na partida sem derrubar o servidor se o banco estiver offline."""
+    try:
+        init_fn()
+        service_logger.info("Banco de dados isolado inicializado no %s.", service_name)
+        return True
+    except Exception as exc:
+        service_logger.warning(
+            "Banco indisponível na inicialização do %s (%s). Servidor subirá e tentará inicializar quando o banco responder.",
+            service_name,
+            exc,
+        )
+        return False

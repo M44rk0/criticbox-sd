@@ -12,6 +12,7 @@ from sqlalchemy import Engine, delete
 from sqlalchemy.orm import Session, sessionmaker
 
 from common.db_utils import (
+    LazySchemaInitializer,
     build_mysql_url,
     create_service_engine,
     get_mysql_connection_params,
@@ -47,6 +48,7 @@ def get_database_url() -> str:
 
 
 _ENGINES: dict[str, Engine] = {}
+_SCHEMA_INIT = LazySchemaInitializer()
 
 
 def get_engine() -> Engine:
@@ -63,6 +65,7 @@ def get_sessionmaker() -> sessionmaker[Session]:
 
 @contextlib.contextmanager
 def get_session() -> Generator[Session, None, None]:
+    _SCHEMA_INIT.ensure_initialized(get_database_url(), init_db)
     sm = get_sessionmaker()
     session = sm()
     try:
@@ -76,6 +79,7 @@ def get_session() -> Generator[Session, None, None]:
 
 
 def init_db():
+    url = get_database_url()
     engine = get_engine()
     ReviewBase.metadata.create_all(bind=engine)
 
@@ -90,6 +94,7 @@ def init_db():
                 conn.exec_driver_sql(f"ALTER TABLE reviews ADD COLUMN {col_name} {col_type}")
             except Exception:
                 pass  # Coluna já existe ou banco já atualizado
+    _SCHEMA_INIT.mark_initialized(url)
 
 
 def clear_db():

@@ -7,6 +7,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from common.db_utils import try_init_service_db
 from common.grpc_resilience import resolve_service_port, serve_grpc
 from common.telemetry import configure_service_logger, traced_rpc
 from generated import user_pb2 as u_pb2
@@ -22,8 +23,7 @@ PORT = resolve_service_port("USER_SERVICE_PORT", 50053)
 
 class UserServiceServicer(u_pb2_grpc.UserServiceServicer):
     def __init__(self):
-        database.init_db()
-        logger.info("Banco de dados isolado inicializado no UserService.")
+        try_init_service_db(database.init_db, "UserService", logger)
 
     @traced_rpc()
     def RegisterUser(self, request, context):

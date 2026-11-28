@@ -135,3 +135,63 @@ class TestGRPCResilienceAndCloudConfig(unittest.TestCase):
         with self.assertRaises(grpc.RpcError):
             interceptor.intercept_unary_unary(continuation, details, "req")
         self.assertEqual(calls, 3)
+
+    def test_lazy_schema_initializer_retries_after_failure_until_ready(self):
+        from common.db_utils import LazySchemaInitializer
+
+        tracker = LazySchemaInitializer()
+        calls = 0
+
+        def flaky_init():
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RuntimeError("MySQL offline")
+
+        with self.assertRaises(RuntimeError):
+            tracker.ensure_initialized("mysql+pymysql://db/users", flaky_init)
+        self.assertEqual(calls, 1)
+
+        # Segunda chamada quando o banco volta: executa e marca como inicializado
+        tracker.ensure_initialized("mysql+pymysql://db/users", flaky_init)
+        self.assertEqual(calls, 2)
+
+        # Chamadas seguintes usam cache em memória (não reexecutam init)
+        tracker.ensure_initialized("mysql+pymysql://db/users", flaky_init)
+        self.assertEqual(calls, 2)
+
+    def test_services_start_even_when_db_offline_at_boot(self):
+        from common.db_utils import try_init_service_db
+        from services.review_service.servicer import ReviewServiceServicer
+        from services.user_service.servicer import UserServiceServicer
+
+        fake_logger = MagicMock()
+        ok = try_init_service_db(
+            lambda: (_ for _ in ()).throw(ConnectionRefusedError("DB down")),
+            "TestService",
+            fake_logger,
+        )
+        self.assertFalse(ok)
+        fake_logger.warning.assert_called_once()
+
+        with patch("services.user_service.storage.init_db", side_effect=ConnectionRefusedError("MySQL offline")):
+            servicer_u = UserServiceServicer()
+            self.assertIsNotNone(servicer_u)
+
+        with patch("services.review_service.storage.init_db", side_effect=ConnectionRefusedError("MySQL offline")):
+            servicer_r = ReviewServiceServicer()
+            self.assertIsNotNone(servicer_r)
+
+    def test_user_storage_lazy_initializes_on_first_session(self):
+        import tempfile
+
+        from services.user_service.storage import create_user, get_engine
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fresh_db = os.path.join(tmpdir, "fresh_users.db")
+            with patch.dict(os.environ, {"USER_DATABASE_PATH": fresh_db}, clear=False):
+                # Sem chamar init_db() antes: get_session() cria as tabelas automaticamente
+                res = create_user("usuario_resiliente", "senha_segura_123")
+                self.assertTrue(res["success"])
+                self.assertEqual(res["username"], "usuario_resiliente")
+                get_engine().dispose()

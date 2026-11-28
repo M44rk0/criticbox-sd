@@ -12,6 +12,7 @@ from sqlalchemy import Engine, delete
 from sqlalchemy.orm import Session, sessionmaker
 
 from common.db_utils import (
+    LazySchemaInitializer,
     build_mysql_url,
     create_service_engine,
     get_mysql_connection_params,
@@ -42,6 +43,7 @@ def get_database_url() -> str:
 
 
 _ENGINES: dict[str, Engine] = {}
+_SCHEMA_INIT = LazySchemaInitializer()
 
 
 def get_engine() -> Engine:
@@ -58,6 +60,7 @@ def get_sessionmaker() -> sessionmaker[Session]:
 
 @contextlib.contextmanager
 def get_session() -> Generator[Session, None, None]:
+    _SCHEMA_INIT.ensure_initialized(get_database_url(), init_db)
     sm = get_sessionmaker()
     session = sm()
     try:
@@ -71,6 +74,7 @@ def get_session() -> Generator[Session, None, None]:
 
 
 def init_db():
+    url = get_database_url()
     engine = get_engine()
     UserBase.metadata.create_all(bind=engine)
     with engine.begin() as conn:
@@ -87,6 +91,7 @@ def init_db():
                 conn.exec_driver_sql("ALTER TABLE users ADD COLUMN four_pillars TEXT")
         except Exception:
             pass
+    _SCHEMA_INIT.mark_initialized(url)
 
 
 def clear_db():

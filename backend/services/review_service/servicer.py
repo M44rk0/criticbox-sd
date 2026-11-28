@@ -8,6 +8,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from common.db_utils import try_init_service_db
 from common.grpc_resilience import resolve_service_port, serve_grpc
 from common.telemetry import configure_service_logger, traced_rpc
 from generated import review_pb2 as r_pb2
@@ -79,8 +80,7 @@ def _build_activity_item_pb(item: dict) -> r_pb2.ActivityItem:
 
 class ReviewServiceServicer(r_pb2_grpc.ReviewServiceServicer):
     def __init__(self):
-        database.init_db()
-        logger.info("Banco de dados isolado inicializado no ReviewService.")
+        try_init_service_db(database.init_db, "ReviewService", logger)
 
     @traced_rpc()
     def CreateReview(self, request, context):
