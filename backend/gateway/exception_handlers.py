@@ -47,6 +47,35 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     )
 
 
+_TECHNICAL_ERROR_MARKERS = (
+    "exception calling application",
+    "pymysql",
+    "sqlalchemy",
+    "sqlalche.me",
+    "operationalerror",
+    "failed to connect",
+    "connection refused",
+    "connection timed out",
+    "deadline exceeded",
+    "traceback",
+    "socket",
+)
+
+
+def _sanitize_grpc_detail(http_status: int, details: str) -> str:
+    """Evita expor detalhes internos de banco, rede ou stack trace ao cliente."""
+    if http_status == status.HTTP_504_GATEWAY_TIMEOUT:
+        return "O servidor demorou para responder. Tente novamente em instantes."
+    if http_status >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+        return "Serviço temporariamente indisponível. Tente novamente em instantes."
+
+    raw = (details or "").strip()
+    lowered = raw.lower()
+    if not raw or any(marker in lowered for marker in _TECHNICAL_ERROR_MARKERS):
+        return "Não foi possível concluir a solicitação. Tente novamente."
+    return raw
+
+
 async def grpc_exception_handler(request: Request, exc: grpc.RpcError):
     code = exc.code() if hasattr(exc, "code") else None
     details = exc.details() if hasattr(exc, "details") else str(exc)
@@ -65,7 +94,7 @@ async def grpc_exception_handler(request: Request, exc: grpc.RpcError):
     logger.error("gRPC Error interceptado no Gateway [%s]: %s -> HTTP %d", code, details, http_status)
     return JSONResponse(
         status_code=http_status,
-        content={"detail": details or "Serviço interno indisponível."},
+        content={"detail": _sanitize_grpc_detail(http_status, details)},
     )
 
 

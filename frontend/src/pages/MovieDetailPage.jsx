@@ -59,7 +59,17 @@ export default function MovieDetailPage() {
 
   const recsCarouselRef = useRef(null);
 
+  const isValidMovieId = Boolean(id && /^\d+$/.test(String(id).trim()) && Number(id) > 0);
+
   const loadData = async () => {
+    if (!isValidMovieId) {
+      setMovie(null);
+      setReviews([]);
+      setError('Título não encontrado.');
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError('');
     try {
@@ -168,7 +178,7 @@ export default function MovieDetailPage() {
     return <MovieDetailSkeleton />;
   }
 
-  if (error || !movie) {
+  if (error || !movie || !movie.tmdb_id) {
     return <NotFoundPage />;
   }
 

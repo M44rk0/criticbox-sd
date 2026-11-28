@@ -28,8 +28,38 @@ export function getClientToken() {
   }
 }
 
+const TECHNICAL_ERROR_RE =
+  /(exception calling application|pymysql|sqlalchemy|sqlalche\.me|operationalerror|failed to connect|connection refused|traceback)/i;
+
+function _formatApiErrorMessage(status, data) {
+  const raw =
+    data?.detail ||
+    (data?.erros ? data.erros.map((e) => e.mensagem).join(', ') : null) ||
+    '';
+
+  if (!raw || TECHNICAL_ERROR_RE.test(raw)) {
+    if (status === 504) {
+      return 'O servidor demorou para responder. Tente novamente em instantes.';
+    }
+    if (status >= 500) {
+      return 'Serviço temporariamente indisponível. Tente novamente em instantes.';
+    }
+    return `Erro na requisição (${status})`;
+  }
+
+  return raw;
+}
+
 async function _doFetch(url, options, headers) {
-  const res = await fetch(url, { ...options, headers });
+  let res;
+  try {
+    res = await fetch(url, { ...options, headers });
+  } catch (networkErr) {
+    console.error(`[Criticbox:API] Erro de rede em ${url}:`, networkErr);
+    const error = new Error('Não foi possível conectar ao servidor. Tente novamente em instantes.');
+    error.status = 0;
+    throw error;
+  }
 
   if (res.status === 401) {
     console.warn('[Criticbox:API] 401 Não autorizado em:', url);
@@ -49,10 +79,7 @@ async function _doFetch(url, options, headers) {
 
   if (!res.ok) {
     console.error(`[Criticbox:API] Falha HTTP ${res.status} em ${url}:`, data);
-    const errorMsg =
-      data?.detail ||
-      (data?.erros ? data.erros.map((e) => e.mensagem).join(', ') : null) ||
-      `Erro na requisição (${res.status})`;
+    const errorMsg = _formatApiErrorMessage(res.status, data);
     const error = new Error(errorMsg);
     error.status = res.status;
     error.data = data;

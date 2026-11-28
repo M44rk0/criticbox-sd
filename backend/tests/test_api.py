@@ -627,16 +627,10 @@ class TestCriticboxDistributedAPI(unittest.TestCase):
 
 
 class TestExceptionHandlers(unittest.TestCase):
-    def test_grpc_exception_handler_status_mapping(self):
-        import asyncio
-        from unittest.mock import MagicMock
-
-        from fastapi import Request
-
-        from gateway.exception_handlers import grpc_exception_handler
-
-        class FakeRpcError(grpc.RpcError):
-            def __init__(self, code, details):
+    @staticmethod
+    def _make_fake_rpc_error(code, details):
+        class _FakeRpcError(grpc.RpcError):
+            def __init__(self):
                 self._code = code
                 self._details = details
 
@@ -645,6 +639,16 @@ class TestExceptionHandlers(unittest.TestCase):
 
             def details(self):
                 return self._details
+
+        return _FakeRpcError()
+
+    def test_grpc_exception_handler_status_mapping(self):
+        import asyncio
+        from unittest.mock import MagicMock
+
+        from fastapi import Request
+
+        from gateway.exception_handlers import grpc_exception_handler
 
         codes_and_expectations = [
             (grpc.StatusCode.NOT_FOUND, 404),
@@ -657,9 +661,71 @@ class TestExceptionHandlers(unittest.TestCase):
             (grpc.StatusCode.INTERNAL, 503),
         ]
         for grpc_code, expected_http in codes_and_expectations:
-            exc = FakeRpcError(grpc_code, "Detail error")
+            exc = self._make_fake_rpc_error(grpc_code, "Detail error")
             resp = asyncio.run(grpc_exception_handler(MagicMock(spec=Request), exc))
             self.assertEqual(resp.status_code, expected_http)
+
+    def test_grpc_exception_handler_sanitizes_internal_errors(self):
+        import asyncio
+        import json
+        from unittest.mock import MagicMock
+
+        from fastapi import Request
+
+        from gateway.exception_handlers import grpc_exception_handler
+
+        raw_mysql_err = (
+            'Exception calling application: (pymysql.err.OperationalError) '
+            '(2003, "Can\'t connect to MySQL server on \'localhost\' ([Errno 111] Connection refused)") '
+            '(Background on this error at: https://sqlalche.me/e/20/e3q8)'
+        )
+        resp_503 = asyncio.run(
+            grpc_exception_handler(
+                MagicMock(spec=Request),
+                self._make_fake_rpc_error(grpc.StatusCode.UNKNOWN, raw_mysql_err),
+            )
+        )
+        self.assertEqual(resp_503.status_code, 503)
+        detail_503 = json.loads(resp_503.body.decode())["detail"]
+        self.assertNotIn("pymysql", detail_503.lower())
+        self.assertNotIn("localhost", detail_503.lower())
+        self.assertIn("indisponível", detail_503.lower())
+
+        resp_504 = asyncio.run(
+            grpc_exception_handler(
+                MagicMock(spec=Request),
+                self._make_fake_rpc_error(grpc.StatusCode.DEADLINE_EXCEEDED, "Deadline Exceeded"),
+            )
+        )
+        self.assertEqual(resp_504.status_code, 504)
+        self.assertIn("demorou", json.loads(resp_504.body.decode())["detail"].lower())
+
+        resp_domain = asyncio.run(
+            grpc_exception_handler(
+                MagicMock(spec=Request),
+                self._make_fake_rpc_error(grpc.StatusCode.NOT_FOUND, "Usuário não encontrado."),
+            )
+        )
+        self.assertEqual(resp_domain.status_code, 404)
+        self.assertEqual(json.loads(resp_domain.body.decode())["detail"], "Usuário não encontrado.")
+
+    def test_auth_login_sanitizes_db_operational_error_503(self):
+        from unittest.mock import MagicMock, patch
+
+        mock_manager = MagicMock()
+        mock_manager.authenticate_user.side_effect = self._make_fake_rpc_error(
+            grpc.StatusCode.UNKNOWN,
+            'Exception calling application: (pymysql.err.OperationalError) (2003, "Connection refused")',
+        )
+        with patch("gateway.routers.auth.get_grpc_manager", return_value=mock_manager):
+            res = TestClient(app).post(
+                "/auth/login",
+                json={"username": "marco_teste", "password": "password123"},
+            )
+        self.assertEqual(res.status_code, 503)
+        detail = res.json()["detail"]
+        self.assertNotIn("pymysql", detail.lower())
+        self.assertIn("indisponível", detail.lower())
 
     def test_value_error_handler_out_of_range(self):
         import asyncio
