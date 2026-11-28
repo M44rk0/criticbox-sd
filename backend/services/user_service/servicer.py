@@ -147,6 +147,13 @@ class UserServiceServicer(u_pb2_grpc.UserServiceServicer):
             ]
         )
 
+    @traced_rpc()
+    def GetUsersAvatars(self, request, context):
+        usernames = list(request.usernames)
+        logger.info("GetUsersAvatars -> %d usuários solicitados em lote", len(usernames))
+        avatars = database.get_users_avatars(usernames)
+        return u_pb2.GetUsersAvatarsResponse(avatars=avatars)
+
 
 
 def serve():

@@ -404,9 +404,6 @@ export default function MyBoxPage() {
               </button>
             )}
           </div>
-          <p className="my-box-subtitle">
-            Sua bancada operacional: faça triagem de pendências, edite notas e consulte seu fichário arquivístico.
-          </p>
         </div>
 
         {/* LEDGER ARQUITETURAL DINÂMICO CONFORME A VISÃO ATIVA */}
@@ -715,6 +712,7 @@ export default function MyBoxPage() {
                 items={filteredWatched}
                 activeView="watched"
                 posters={posters}
+                reviews={reviews}
               />
             ) : (
               <MediaActivityGrid
@@ -753,6 +751,7 @@ export default function MyBoxPage() {
                 items={filteredFavorites}
                 activeView="favorites"
                 posters={posters}
+                reviews={reviews}
               />
             ) : (
               <MediaActivityGrid

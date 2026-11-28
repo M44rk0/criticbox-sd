@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Pencil, Trash2, Eye, Heart, Star, ArrowUpRight } from 'lucide-react';
+import { Trash2, Eye, Heart, Star, ArrowUpRight } from 'lucide-react';
 import { formatReviewDate } from '../utils/date';
 import { isAnime, isEpisodic, getMediaTypeLabel } from '../utils/media';
 import { useReviewModal } from '../context/ReviewModalContext';
@@ -13,6 +13,7 @@ export default function MyBoxArchiveTable({
   items = [],
   activeView = 'reviews',
   posters = {},
+  reviews = [],
   onDeleteReview = null,
 }) {
   const navigate = useNavigate();
@@ -22,6 +23,18 @@ export default function MyBoxArchiveTable({
 
   const [deletingId, setDeletingId] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+
+  const reviewLookup = useMemo(() => {
+    const byId = new Map();
+    const byMedia = new Map();
+    (reviews || []).forEach((rev) => {
+      if (!rev) return;
+      if (rev.review_id) byId.set(rev.review_id, rev);
+      const mediaKey = `${rev.tmdb_id}_${rev.media_type || 'movie'}`;
+      if (!byMedia.has(mediaKey)) byMedia.set(mediaKey, rev);
+    });
+    return { byId, byMedia };
+  }, [reviews]);
 
   const resolvePosterUrl = (item) => {
     const tmdbId = item.tmdb_id;
@@ -118,9 +131,13 @@ export default function MyBoxArchiveTable({
             const isEpisodicItem = isEpisodic(item);
             const formatLabel = isAnimeItem ? 'ANIME' : isEpisodicItem ? 'SÉRIE' : 'FILME';
             const reviewId = item.review_id || item.id;
-            const ratingVal = Number(item.rating || item.user_rating) || 0;
+            const linkedReview =
+              (item.review_id && reviewLookup.byId.get(item.review_id)) ||
+              reviewLookup.byMedia.get(`${tmdbId}_${mediaType}`) ||
+              null;
+            const ratingVal = Number(item.rating || item.user_rating || linkedReview?.rating) || 0;
             const hasReview = Boolean(item.has_review || activeView === 'reviews' || ratingVal > 0);
-            const comment = item.comment || '';
+            const comment = item.comment || linkedReview?.comment || '';
             const rowKey = `${reviewId || tmdbId}_${mediaType}_${idx}`;
 
             return (
@@ -196,18 +213,8 @@ export default function MyBoxArchiveTable({
                 {/* 7. AÇÕES DIRETAS */}
                 <td className="col-actions">
                   <div className="table-actions-cell">
-                    {/* Ação 1: Avaliar ou Editar */}
-                    {activeView === 'reviews' ? (
-                      <button
-                        type="button"
-                        className="table-btn table-btn-ghost"
-                        onClick={(e) => handleOpenReview(e, item)}
-                        title="Editar avaliação crítica"
-                      >
-                        <Pencil size={12} />
-                        <span>EDITAR</span>
-                      </button>
-                    ) : !hasReview ? (
+                    {/* Ação 1: Avaliar obra ainda sem crítica (em Assistidos / Favoritos) */}
+                    {activeView !== 'reviews' && !hasReview && (
                       <button
                         type="button"
                         className="table-btn table-btn-accent"
@@ -216,16 +223,6 @@ export default function MyBoxArchiveTable({
                       >
                         <Star size={12} fill="currentColor" />
                         <span>AVALIAR</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="table-btn table-btn-ghost"
-                        onClick={(e) => handleOpenReview(e, item)}
-                        title="Revisar avaliação existente"
-                      >
-                        <Pencil size={12} />
-                        <span>EDITAR</span>
                       </button>
                     )}
 

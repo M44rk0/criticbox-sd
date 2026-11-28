@@ -64,16 +64,9 @@ def start_movie_service() -> grpc.Server:
 
 def _warm_cache():
     """Pré-aquece o cache de dados populares em background para garantir carregamento instantâneo."""
-    from services import tmdb as tmdb_service
+    from services.movie_service.servicer import warm_initial_catalog
 
-    try:
-        logger.info("Iniciando pré-aquecimento de cache em background...")
-        tmdb_service.get_trending_movies(time_window="week", page=1)
-        tmdb_service.get_now_playing_movies(page=1)
-        tmdb_service.get_trending_tv(time_window="week", page=1)
-        logger.info("✓ Cache pré-aquecido com sucesso (trending, now-playing, trending-tv)")
-    except Exception as e:
-        logger.warning("Aviso durante pré-aquecimento de cache: %s", e)
+    warm_initial_catalog()
 
 
 def main():

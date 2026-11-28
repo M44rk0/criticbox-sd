@@ -311,3 +311,43 @@ def get_user_following(user_id_or_username: str) -> list[dict]:
         target = _resolve_user(session, user_id_or_username)
         return _get_social_connections(session, target.id, as_followers=False) if target else []
 
+
+def get_users_avatars(usernames: list[str]) -> dict[str, str]:
+    """Busca avatares em lote por username ou user_id em uma única query SQL."""
+    clean_keys = []
+    seen = set()
+    for raw in usernames or []:
+        val = (raw or "").strip()
+        if val and val not in seen:
+            seen.add(val)
+            clean_keys.append(val)
+
+    if not clean_keys:
+        return {}
+
+    lower_keys = list({k.lstrip("@").lower() for k in clean_keys})
+    result = {k: "" for k in clean_keys}
+
+    with get_session() as session:
+        rows = session.execute(
+            select(User.id, User.username, User.avatar_url).where(
+                or_(func.lower(User.username).in_(lower_keys), User.id.in_(clean_keys))
+            )
+        ).all()
+
+        by_id = {}
+        by_uname_lower = {}
+        for uid, uname, avatar in rows:
+            av = avatar or ""
+            by_id[uid] = av
+            if uname:
+                by_uname_lower[uname.lower()] = av
+
+        for key in clean_keys:
+            if key in by_id:
+                result[key] = by_id[key]
+            else:
+                result[key] = by_uname_lower.get(key.lstrip("@").lower(), "")
+
+    return result
+

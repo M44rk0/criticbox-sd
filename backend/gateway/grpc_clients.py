@@ -179,7 +179,7 @@ class GatewayGRPCManager:
 
     def get_recommendations(self, user_id: str = "", page: int = 1) -> dict:
         req = m_pb2.RecommendationsRequest(user_id=user_id, page=page)
-        res = self.movie_stub.GetRecommendations(req, timeout=5.0)
+        res = self.movie_stub.GetRecommendations(req, timeout=8.0)
         return {
             "page": res.page,
             "total_results": res.total_results,
@@ -319,6 +319,13 @@ class GatewayGRPCManager:
         req = u_pb2.GetUserFollowsRequest(user_id=user_id, follow_type="following")
         res = self.user_stub.GetUserFollows(req, timeout=5.0)
         return [self._map_user_summary(u) for u in res.users]
+
+    def get_users_avatars(self, usernames: list[str]) -> dict[str, str]:
+        if not usernames:
+            return {}
+        req = u_pb2.GetUsersAvatarsRequest(usernames=usernames)
+        res = self.user_stub.GetUsersAvatars(req, timeout=5.0)
+        return dict(res.avatars)
 
     def create_review(
         self,

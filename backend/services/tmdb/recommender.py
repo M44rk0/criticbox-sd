@@ -1,5 +1,5 @@
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import tmdbsimple as tmdb
 
@@ -74,7 +74,7 @@ def get_recommendations_for_user(
                     seen_seed_ids.add(tid)
                     unique_seeds.append(r)
 
-            top_seeds = unique_seeds[:8]
+            top_seeds = unique_seeds[:5]
 
             if top_seeds:
 
@@ -90,9 +90,10 @@ def get_recommendations_for_user(
                     return seed, recs, seed_genre_ids
 
                 futures = [_RECS_EXECUTOR.submit(_fetch_for_seed, s) for s in top_seeds]
-                for fut in futures:
+                done, _ = wait(futures, timeout=2.5)
+                for fut in done:
                     try:
-                        seed, items, seed_gids = fut.result(timeout=4.0)
+                        seed, items, seed_gids = fut.result()
                         if items:
                             seed_recs_lists.append(items)
                         rating = seed.get("rating", 3.0)
@@ -131,7 +132,11 @@ def get_recommendations_for_user(
 
     if len(interleaved_recs) < 5:
         try:
-            top_rated = tmdb.Movies().top_rated(page=page, language="pt-BR")
+            top_rated_key = f"top_rated:{page}"
+            top_rated = _get_from_cache(top_rated_key)
+            if top_rated is None:
+                top_rated = tmdb.Movies().top_rated(page=page, language="pt-BR")
+                _set_cache(top_rated_key, top_rated)
             for item in top_rated.get("results", []):
                 mid = item.get("id")
                 if item.get("poster_path") and mid not in seen_ids and mid not in reviewed_ids:

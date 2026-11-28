@@ -398,6 +398,34 @@ class TestGRPCServices(unittest.TestCase):
                 self.assertEqual(len(res_wp.watch_providers.flatrate), 1)
                 self.assertEqual(res_wp.watch_providers.flatrate[0].provider_name, "Netflix")
 
+    def test_user_servicer_get_users_avatars_and_gateway_ttl_cache(self):
+        from gateway.routers import reviews as reviews_router
+
+        u1 = user_storage.create_user("batch_av_1", "password123")
+        user_storage.update_user_profile(u1["user_id"], avatar_url="https://img.example/av1.png")
+
+        servicer = UserServiceServicer()
+        res = servicer.GetUsersAvatars(u_pb2.GetUsersAvatarsRequest(usernames=["batch_av_1", "nobody"]), None)
+        self.assertEqual(res.avatars["batch_av_1"], "https://img.example/av1.png")
+        self.assertEqual(res.avatars["nobody"], "")
+
+        reviews_router._AVATAR_CACHE.clear()
+        mock_mgr = MagicMock()
+        mock_mgr.get_users_avatars.return_value = {"batch_av_1": "https://img.example/av1.png"}
+
+        sample_reviews = [
+            {"review_id": "r1", "username": "batch_av_1", "user_id": u1["user_id"]},
+            {"review_id": "r2", "username": "batch_av_1", "user_id": u1["user_id"]},
+        ]
+        enriched1 = reviews_router._enrich_reviews_with_avatars(sample_reviews, mock_mgr)
+        self.assertEqual(enriched1[0]["user_avatar"], "https://img.example/av1.png")
+        mock_mgr.get_users_avatars.assert_called_once_with(["batch_av_1"])
+
+        # Segunda chamada dentro do TTL usa cache sem chamar gRPC
+        enriched2 = reviews_router._enrich_reviews_with_avatars(sample_reviews, mock_mgr)
+        self.assertEqual(enriched2[1]["user_avatar"], "https://img.example/av1.png")
+        mock_mgr.get_users_avatars.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

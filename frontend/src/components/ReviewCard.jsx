@@ -421,15 +421,17 @@ export default function ReviewCard({
               <span className="review-card-date">{formatReviewDate(review.created_at)}</span>
               {isAuthor && (
                 <div className="review-author-actions">
-                  <button
-                    type="button"
-                    className="review-edit-btn"
-                    title="Editar sua avaliação"
-                    aria-label="Editar sua avaliação"
-                    onClick={handleEditReview}
-                  >
-                    <Pencil size={11} strokeWidth={2} />
-                  </button>
+                  {!isMyBox && (
+                    <button
+                      type="button"
+                      className="review-edit-btn"
+                      title="Editar sua avaliação"
+                      aria-label="Editar sua avaliação"
+                      onClick={handleEditReview}
+                    >
+                      <Pencil size={11} strokeWidth={2} />
+                    </button>
+                  )}
                   <DeleteActionWidget
                     showConfirm={showConfirm}
                     setShowConfirm={setShowConfirm}
@@ -490,15 +492,17 @@ export default function ReviewCard({
           <span className="review-card-date">{formatReviewDate(review.created_at)}</span>
           {isAuthor && (
             <div className="review-author-actions">
-              <button
-                type="button"
-                className="review-edit-btn"
-                title="Editar sua avaliação"
-                aria-label="Editar sua avaliação"
-                onClick={handleEditReview}
-              >
-                <Pencil size={11} strokeWidth={2} />
-              </button>
+              {!isMyBox && (
+                <button
+                  type="button"
+                  className="review-edit-btn"
+                  title="Editar sua avaliação"
+                  aria-label="Editar sua avaliação"
+                  onClick={handleEditReview}
+                >
+                  <Pencil size={11} strokeWidth={2} />
+                </button>
+              )}
               <DeleteActionWidget
                 showConfirm={showConfirm}
                 setShowConfirm={setShowConfirm}

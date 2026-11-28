@@ -20,6 +20,7 @@ from services.user_service.storage.repository import (
     get_user_followers,
     get_user_following,
     get_user_profile,
+    get_users_avatars,
     search_users,
     unfollow_user,
     update_user_profile,
@@ -48,6 +49,7 @@ __all__ = [
     "update_user_profile",
     "get_user_followers",
     "get_user_following",
+    "get_users_avatars",
     "_hash_password",
     "_verify_password",
 ]

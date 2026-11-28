@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useReviewModal } from '../context/ReviewModalContext';
 import {
@@ -33,8 +33,7 @@ export default function HomePage() {
   const [trendingMovies, setTrendingMovies] = useState([]);
   const [heroMovie, setHeroMovie] = useState(null);
   const [recentReviews, setRecentReviews] = useState([]);
-  const [reviewsPage, setReviewsPage] = useState(1);
-  const REVIEWS_PER_PAGE = 10;
+  const RECENT_REVIEWS_LIMIT = 6;
   const [posters, setPosters] = useState({});
 
   const [isLoadingTrending, setIsLoadingTrending] = useState(true);
@@ -46,50 +45,7 @@ export default function HomePage() {
   const [isLoadingRecommended, setIsLoadingRecommended] = useState(false);
   const [isLoadingReviews, setIsLoadingReviews] = useState(true);
 
-  const totalReviewsPages = Math.max(1, Math.ceil(recentReviews.length / REVIEWS_PER_PAGE));
-  const currentReviewsPage = Math.min(reviewsPage, totalReviewsPages);
-  const displayedReviews = recentReviews.slice(
-    (currentReviewsPage - 1) * REVIEWS_PER_PAGE,
-    currentReviewsPage * REVIEWS_PER_PAGE
-  );
-
-  const reviewsPaginationRef = useRef(null);
-  const paginationScrollAnchorRef = useRef(null);
-
-  const handleReviewsPageChange = (newPage) => {
-    if (newPage === currentReviewsPage) return;
-    if (reviewsPaginationRef.current) {
-      const rect = reviewsPaginationRef.current.getBoundingClientRect();
-      paginationScrollAnchorRef.current = {
-        top: rect.top,
-        bottom: rect.bottom,
-      };
-    }
-    setReviewsPage(newPage);
-  };
-
-  useLayoutEffect(() => {
-    if (paginationScrollAnchorRef.current && reviewsPaginationRef.current) {
-      const prevAnchor = paginationScrollAnchorRef.current;
-      paginationScrollAnchorRef.current = null;
-
-      const newRect = reviewsPaginationRef.current.getBoundingClientRect();
-      const diff = newRect.top - prevAnchor.top;
-
-      if (Math.abs(diff) > 1) {
-        window.scrollBy({ top: diff, behavior: 'instant' });
-      }
-
-      const finalRect = reviewsPaginationRef.current.getBoundingClientRect();
-      if (finalRect.top < 60 || finalRect.bottom > window.innerHeight) {
-        reviewsPaginationRef.current.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-      }
-    }
-  }, [currentReviewsPage]);
-
   useEffect(() => {
-    setReviewsPage(1);
-
     let hasTrendingCache = false;
     let hasReviewsCache = false;
     let hasNowPlayingCache = false;
@@ -108,9 +64,10 @@ export default function HomePage() {
 
       const reviewsCached = readSessionCache(CACHE_KEY_REVIEWS);
       if (reviewsCached?.reviews) {
-        setRecentReviews(reviewsCached.reviews);
+        const cachedList = reviewsCached.reviews.slice(0, RECENT_REVIEWS_LIMIT);
+        setRecentReviews(cachedList);
         const cachedPosters = { ...(reviewsCached.posters || {}) };
-        reviewsCached.reviews.forEach((r) => {
+        cachedList.forEach((r) => {
           if (r.poster_url) {
             cachedPosters[`${r.tmdb_id}_${r.media_type || 'movie'}`] = r.poster_url;
             cachedPosters[r.tmdb_id] = r.poster_url;
@@ -176,7 +133,7 @@ export default function HomePage() {
       }
       if (!hasReviewsCache) {
         keys.push('reviews');
-        promises.push(getRecentReviews(100));
+        promises.push(getRecentReviews(RECENT_REVIEWS_LIMIT));
       }
 
       if (promises.length === 0) return;
@@ -265,7 +222,7 @@ export default function HomePage() {
           }
           setIsLoadingRecommended(false);
         } else if (key === 'reviews') {
-          const list = data || [];
+          const list = (data || []).slice(0, RECENT_REVIEWS_LIMIT);
           setRecentReviews(list);
 
           const fetchedPosters = {};
@@ -479,7 +436,7 @@ export default function HomePage() {
         ) : (
           <>
             <div className="reviews-grid">
-              {displayedReviews.map((r) => {
+              {recentReviews.map((r) => {
                 const pUrl =
                   r.poster_url ||
                   posters[`${r.tmdb_id}_${r.media_type || 'movie'}`] ||
@@ -497,44 +454,6 @@ export default function HomePage() {
                 );
               })}
             </div>
-
-            {totalReviewsPages > 1 && (
-              <div ref={reviewsPaginationRef} className="reviews-pagination">
-                <button
-                  type="button"
-                  className="pagination-square-btn"
-                  disabled={currentReviewsPage <= 1}
-                  onClick={() => handleReviewsPageChange(Math.max(1, currentReviewsPage - 1))}
-                  aria-label="Página anterior"
-                  title="Página anterior"
-                >
-                  <ChevronLeft size={16} />
-                </button>
-
-                {Array.from({ length: totalReviewsPages }, (_, idx) => idx + 1).map((pageNum) => (
-                  <button
-                    key={pageNum}
-                    type="button"
-                    className={`pagination-square-btn ${currentReviewsPage === pageNum ? 'active' : ''}`}
-                    onClick={() => handleReviewsPageChange(pageNum)}
-                    title={`Página ${pageNum}`}
-                  >
-                    {pageNum}
-                  </button>
-                ))}
-
-                <button
-                  type="button"
-                  className="pagination-square-btn"
-                  disabled={currentReviewsPage >= totalReviewsPages}
-                  onClick={() => handleReviewsPageChange(Math.min(totalReviewsPages, currentReviewsPage + 1))}
-                  aria-label="Próxima página"
-                  title="Próxima página"
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-            )}
           </>
         )}
       </section>

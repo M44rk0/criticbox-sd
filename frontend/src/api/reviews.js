@@ -1,6 +1,6 @@
 import { apiFetch } from './client';
 
-export async function getRecentReviews(limit = 100) {
+export async function getRecentReviews(limit = 6) {
   return apiFetch(`/reviews?limit=${limit}`);
 }
 

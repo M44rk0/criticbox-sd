@@ -198,6 +198,45 @@ class TestUserStorage(unittest.TestCase):
         engine = get_engine()
         self.assertIsNotNone(engine)
 
+    def test_get_users_avatars_batch(self):
+        from services.user_service.storage import get_users_avatars, update_user_profile
+
+        u1 = create_user("avatar_user_1", "password123")
+        u2 = create_user("avatar_user_2", "password123")
+        update_user_profile(u1["user_id"], avatar_url="https://img.example/1.png")
+        update_user_profile(u2["user_id"], avatar_url="")
+
+        res = get_users_avatars(["Avatar_User_1", u2["user_id"], "missing_user", "  "])
+        self.assertEqual(res["Avatar_User_1"], "https://img.example/1.png")
+        self.assertEqual(res[u2["user_id"]], "")
+        self.assertEqual(res["missing_user"], "")
+        self.assertEqual(get_users_avatars([]), {})
+
+    def test_mysql_url_escaping_and_unix_socket(self):
+        from unittest.mock import patch
+
+        from common.db_utils import build_mysql_url, get_unix_socket, is_mysql_env
+
+        with patch.dict(
+            os.environ,
+            {
+                "DB_USER": "app@user",
+                "DB_PASSWORD": "p@ss/word:1#2",
+                "DB_HOST": "127.0.0.1",
+                "DB_PORT": "3306",
+                "USER_DB_NAME": "criticbox_users",
+                "DB_UNIX_SOCKET": "/cloudsql/proj:reg:inst",
+            },
+            clear=False,
+        ):
+            os.environ.pop("USER_DATABASE_PATH", None)
+            os.environ.pop("DATABASE_PATH", None)
+            self.assertTrue(is_mysql_env("USER"))
+            self.assertEqual(get_unix_socket("USER"), "/cloudsql/proj:reg:inst")
+            url = build_mysql_url("USER", "criticbox_users")
+            self.assertIn("app%40user:p%40ss%2Fword%3A1%232@", url)
+            self.assertIn("unix_socket=%2Fcloudsql%2Fproj%3Areg%3Ainst", url)
+
 
 if __name__ == "__main__":
     unittest.main()

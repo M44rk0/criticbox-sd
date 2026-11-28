@@ -1,6 +1,6 @@
-from collections import OrderedDict
-from concurrent import futures
 import logging
+import time
+from collections import OrderedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
@@ -74,8 +74,19 @@ def create_review(
 
 
 _MAX_AVATAR_CACHE = 2048
-_AVATAR_CACHE: OrderedDict[str, str] = OrderedDict()
-_AVATAR_EXECUTOR = futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="avatar-fetch")
+_AVATAR_CACHE_TTL = 120.0
+_AVATAR_CACHE: OrderedDict[str, tuple[float, str]] = OrderedDict()
+
+
+def _cache_get_avatar(username: str) -> str | None:
+    if not username or username not in _AVATAR_CACHE:
+        return None
+    ts, avatar_url = _AVATAR_CACHE[username]
+    if time.time() - ts < _AVATAR_CACHE_TTL:
+        _AVATAR_CACHE.move_to_end(username)
+        return avatar_url
+    _AVATAR_CACHE.pop(username, None)
+    return None
 
 
 def _cache_set_avatar(username: str, avatar_url: str):
@@ -83,7 +94,7 @@ def _cache_set_avatar(username: str, avatar_url: str):
         return
     if username in _AVATAR_CACHE:
         _AVATAR_CACHE.move_to_end(username)
-    _AVATAR_CACHE[username] = avatar_url or ""
+    _AVATAR_CACHE[username] = (time.time(), avatar_url or "")
     if len(_AVATAR_CACHE) > _MAX_AVATAR_CACHE:
         _AVATAR_CACHE.popitem(last=False)
 
@@ -94,31 +105,37 @@ def invalidate_avatar_cache(username: str, avatar_url: str):
 
 
 def _enrich_reviews_with_avatars(reviews: list[dict], grpc_manager) -> list[dict]:
-    """Preenche user_avatar em cada review buscando no UserService via gRPC em paralelo com cache."""
-    needed = set()
+    """Preenche user_avatar em cada review buscando no UserService via gRPC em lote com cache TTL."""
+    cached_values: dict[str, str] = {}
+    needed: list[str] = []
+    seen_needed: set[str] = set()
+
     for r in reviews:
         uname = (r.get("username") or r.get("user_id") or "").strip()
-        if uname and uname not in _AVATAR_CACHE:
-            needed.add(uname)
+        if not uname:
+            continue
+        cached = _cache_get_avatar(uname)
+        if cached is not None:
+            cached_values[uname] = cached
+        elif uname not in seen_needed:
+            seen_needed.add(uname)
+            needed.append(uname)
 
     if needed:
-        def _fetch_avatar(uname: str) -> tuple[str, str]:
-            try:
-                profile = grpc_manager.get_user_profile(username=uname)
-                if profile and profile.get("success"):
-                    return uname, (profile.get("avatar_url", "") or "")
-            except Exception as e:
-                logger.warning("Falha ao buscar avatar de @%s via gRPC: %s", uname, e)
-            return uname, ""
-
-        for uname, avatar_url in _AVATAR_EXECUTOR.map(_fetch_avatar, needed):
-            _cache_set_avatar(uname, avatar_url)
+        try:
+            fetched = grpc_manager.get_users_avatars(needed)
+            for uname in needed:
+                avatar_url = fetched.get(uname, "") or ""
+                _cache_set_avatar(uname, avatar_url)
+                cached_values[uname] = avatar_url
+        except Exception as e:
+            logger.warning("Falha ao buscar avatares em lote via gRPC: %s", e)
 
     enriched = []
     for r in reviews:
         item = dict(r)
         uname = (r.get("username") or r.get("user_id") or "").strip()
-        item["user_avatar"] = _AVATAR_CACHE.get(uname, "")
+        item["user_avatar"] = cached_values.get(uname, "") if uname else ""
         enriched.append(item)
     return enriched
 

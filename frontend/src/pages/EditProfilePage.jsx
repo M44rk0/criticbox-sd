@@ -6,7 +6,6 @@ import {
   Trash2,
   Check,
   Film,
-  Heart,
   Eye,
   Search,
   X,
@@ -15,7 +14,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { getUserProfile, updateUserProfile } from '../api/social';
-import { getUserWatched, getUserFavorites } from '../api/activity';
+import { getUserWatched } from '../api/activity';
 import { getUserReviews } from '../api/reviews';
 import './EditProfilePage.css';
 
@@ -33,11 +32,10 @@ export default function EditProfilePage() {
   const [avatarUrl, setAvatarUrl] = useState('');
   const [pillars, setPillars] = useState([]);
 
-  const [favorites, setFavorites] = useState([]);
   const [watched, setWatched] = useState([]);
   const [reviews, setReviews] = useState([]);
 
-  const [pickerTab, setPickerTab] = useState('favorites');
+  const [pickerTab, setPickerTab] = useState('watched');
   const [pickerSearch, setPickerSearch] = useState('');
 
   // Se não estiver logado, redireciona ou pede login
@@ -55,9 +53,8 @@ export default function EditProfilePage() {
       if (!cleanUsername) return;
       if (!profile) setLoading(true);
       try {
-        const [profData, favData, watchData, revData] = await Promise.all([
+        const [profData, watchData, revData] = await Promise.all([
           getUserProfile(cleanUsername).catch(() => null),
-          getUserFavorites(cleanUsername).catch(() => []),
           getUserWatched(cleanUsername).catch(() => []),
           getUserReviews(cleanUsername).catch(() => []),
         ]);
@@ -78,7 +75,6 @@ export default function EditProfilePage() {
           }
 
           setPillars(initialPillars);
-          setFavorites(Array.isArray(favData) ? favData : []);
           setWatched(Array.isArray(watchData) ? watchData : []);
           setReviews(Array.isArray(revData) ? revData : []);
         }
@@ -117,9 +113,7 @@ export default function EditProfilePage() {
       });
     };
 
-    if (pickerTab === 'favorites') {
-      addItems(favorites);
-    } else if (pickerTab === 'watched') {
+    if (pickerTab === 'watched') {
       addItems(watched);
     } else {
       addItems(reviews);
@@ -130,7 +124,7 @@ export default function EditProfilePage() {
 
     const q = pickerSearch.trim().toLowerCase();
     return items.filter((item) => (item.title || '').toLowerCase().includes(q));
-  }, [pickerTab, favorites, watched, reviews, pickerSearch]);
+  }, [pickerTab, watched, reviews, pickerSearch]);
 
   const assignedIds = useMemo(() => {
     return new Set(pillars.map((p) => String(p.tmdb_id)));
@@ -383,14 +377,6 @@ export default function EditProfilePage() {
         <div className="edit-page-picker-box">
           <div className="edit-page-picker-toolbar">
             <div className="edit-page-picker-tabs">
-              <button
-                type="button"
-                className={`edit-page-picker-tab ${pickerTab === 'favorites' ? 'active' : ''}`}
-                onClick={() => setPickerTab('favorites')}
-              >
-                <Heart size={13} />
-                <span>Favoritos ({favorites.length})</span>
-              </button>
               <button
                 type="button"
                 className={`edit-page-picker-tab ${pickerTab === 'watched' ? 'active' : ''}`}

@@ -11,6 +11,7 @@ service UserService {
   rpc GetUserProfile (GetUserProfileRequest) returns (GetUserProfileResponse);
   rpc GetUserFollows (GetUserFollowsRequest) returns (GetUserFollowsResponse);
   rpc UpdateUserProfile (UpdateUserProfileRequest) returns (UpdateUserProfileResponse);
+  rpc GetUsersAvatars (GetUsersAvatarsRequest) returns (GetUsersAvatarsResponse);
 }
 
 message RegisterUserRequest {
@@ -115,5 +116,14 @@ message UpdateUserProfileResponse {
   string avatar_url = 3;
   string four_pillars = 4;
 }
+
+message GetUsersAvatarsRequest {
+  repeated string usernames = 1;
+}
+
+message GetUsersAvatarsResponse {
+  map<string, string> avatars = 1;
+}
+
 
 

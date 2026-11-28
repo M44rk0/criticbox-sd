@@ -8,19 +8,23 @@ from typing import Any
 import pymysql
 import pymysql.cursors
 from dotenv import load_dotenv
-from sqlalchemy import Engine, create_engine, delete, event
+from sqlalchemy import Engine, delete
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
+from common.db_utils import (
+    build_mysql_url,
+    create_service_engine,
+    get_mysql_connection_params,
+    get_unix_socket,
+    is_mysql_env,
+)
 from services.user_service.storage.models import User, UserBase
 
 load_dotenv()
 
 
 def is_mysql() -> bool:
-    if os.getenv("USER_DATABASE_PATH") or os.getenv("DATABASE_PATH"):
-        return False
-    return bool(os.getenv("USER_DB_HOST") or os.getenv("DB_HOST")) or os.getenv("DB_TYPE", "").lower() == "mysql"
+    return is_mysql_env("USER")
 
 
 def get_sqlite_path() -> str:
@@ -36,12 +40,7 @@ def get_sqlite_path() -> str:
 
 def get_database_url() -> str:
     if is_mysql():
-        host = os.getenv("USER_DB_HOST") or os.getenv("DB_HOST", "localhost")
-        port = os.getenv("USER_DB_PORT") or os.getenv("DB_PORT", "3306")
-        user = os.getenv("USER_DB_USER") or os.getenv("DB_USER", "root")
-        password = os.getenv("USER_DB_PASSWORD") or os.getenv("DB_PASSWORD", "")
-        database = os.getenv("USER_DB_NAME") or os.getenv("DB_NAME_USER") or os.getenv("DB_NAME") or "criticbox_users"
-        return f"mysql+pymysql://{user}:{password}@{host}:{port}/{database}?charset=utf8mb4"
+        return build_mysql_url("USER", "criticbox_users")
 
     sqlite_path = get_sqlite_path().replace("\\", "/")
     return f"sqlite:///{sqlite_path}"
@@ -53,28 +52,8 @@ _ENGINES: dict[str, Engine] = {}
 def get_engine() -> Engine:
     url = get_database_url()
     if url not in _ENGINES:
-        if url.startswith("sqlite"):
-            engine = create_engine(
-                url,
-                connect_args={"check_same_thread": False},
-                poolclass=StaticPool if ":memory:" in url else None,
-            )
-
-            @event.listens_for(engine, "connect")
-            def set_sqlite_pragma(dbapi_connection, connection_record):
-                if isinstance(dbapi_connection, sqlite3.Connection):
-                    cursor = dbapi_connection.cursor()
-                    cursor.execute("PRAGMA journal_mode = WAL")
-                    cursor.execute("PRAGMA synchronous = NORMAL")
-                    cursor.execute("PRAGMA busy_timeout = 5000")
-                    cursor.close()
-        else:
-            engine = create_engine(
-                url,
-                pool_pre_ping=True,
-                pool_recycle=3600,
-            )
-        _ENGINES[url] = engine
+        unix_socket = get_unix_socket("USER") if is_mysql() else ""
+        _ENGINES[url] = create_service_engine(url, unix_socket=unix_socket)
     return _ENGINES[url]
 
 
@@ -159,15 +138,20 @@ def get_connection():
     Preferir `get_session()` para operações da aplicação.
     """
     if is_mysql():
-        conn = pymysql.connect(
-            host=os.getenv("USER_DB_HOST") or os.getenv("DB_HOST", "localhost"),
-            port=int(os.getenv("USER_DB_PORT") or os.getenv("DB_PORT", "3306")),
-            user=os.getenv("USER_DB_USER") or os.getenv("DB_USER", "root"),
-            password=os.getenv("USER_DB_PASSWORD") or os.getenv("DB_PASSWORD", ""),
-            database=os.getenv("USER_DB_NAME") or os.getenv("DB_NAME_USER") or "criticbox_users",
-            cursorclass=pymysql.cursors.DictCursor,
-            autocommit=True,
-        )
+        params = get_mysql_connection_params("USER", "criticbox_users")
+        connect_kwargs: dict[str, Any] = {
+            "user": params["user"],
+            "password": params["password"],
+            "database": params["database"],
+            "cursorclass": pymysql.cursors.DictCursor,
+            "autocommit": True,
+        }
+        if params["unix_socket"]:
+            connect_kwargs["unix_socket"] = params["unix_socket"]
+        else:
+            connect_kwargs["host"] = params["host"]
+            connect_kwargs["port"] = params["port"]
+        conn = pymysql.connect(**connect_kwargs)
         try:
             yield DBClient(conn, is_mysql_conn=True)
         finally:
