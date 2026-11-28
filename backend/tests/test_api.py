@@ -90,6 +90,10 @@ class TestCriticboxDistributedAPI(unittest.TestCase):
         self.assertIn("docs_url", data)
         self.assertIn("gateway", data)
 
+        health_res = self.client.get("/health")
+        self.assertEqual(health_res.status_code, 200)
+        self.assertEqual(health_res.json(), {"status": "ok"})
+
     def test_auth_register_and_login_success(self):
         reg_payload = {"username": "marcodev", "password": "password123"}
         reg_res = self.client.post("/auth/register", json=reg_payload)

@@ -1,9 +1,26 @@
 import os
 import sqlite3
+import tempfile
 from urllib.parse import quote_plus
 
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.pool import StaticPool
+
+
+def resolve_sqlite_path(env_key: str, default_dir: str, filename: str) -> str:
+    """Resolve caminho SQLite local, com fallback temporário se o diretório for somente leitura."""
+    custom_path = os.getenv(env_key) or os.getenv("DATABASE_PATH")
+    if custom_path:
+        return custom_path
+
+    data_dir = os.path.join(default_dir, "data")
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+        return os.path.join(data_dir, filename)
+    except OSError:
+        fallback_dir = os.path.join(tempfile.gettempdir(), "criticbox-data")
+        os.makedirs(fallback_dir, exist_ok=True)
+        return os.path.join(fallback_dir, filename)
 
 
 def is_mysql_env(prefix: str) -> bool:

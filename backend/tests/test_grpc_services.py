@@ -198,6 +198,28 @@ class TestGRPCServices(unittest.TestCase):
         res = _fetch_batch_movie_stats_via_grpc([])
         self.assertEqual(res, {})
 
+    def test_build_catalog_response_does_not_fallback_per_item_when_batch_fails(self):
+        servicer = MovieServiceServicer()
+        catalog_data = {
+            "page": 1,
+            "total_results": 2,
+            "total_pages": 1,
+            "results": [
+                {"id": 550, "title": "Fight Club", "tmdb_vote_average": 8.4},
+                {"id": 27205, "title": "Inception", "tmdb_vote_average": 8.4},
+            ],
+        }
+        with (
+            patch("services.movie_service.servicer._fetch_batch_movie_stats_via_grpc", return_value={}) as mock_batch,
+            patch("services.movie_service.servicer._fetch_movie_stats_via_grpc") as mock_single,
+        ):
+            res = servicer._build_catalog_response(catalog_data)
+            mock_batch.assert_called_once_with([550, 27205])
+            mock_single.assert_not_called()
+            self.assertEqual(len(res.movies), 2)
+            self.assertEqual(res.movies[0].criticbox_rating, 0.0)
+            self.assertEqual(res.movies[0].criticbox_review_count, 0)
+
     def test_movie_servicer_tv_with_airing_episodes(self):
         servicer = MovieServiceServicer()
         with patch("services.tmdb.get_movie_details") as mock_details:

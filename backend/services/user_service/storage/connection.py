@@ -17,6 +17,7 @@ from common.db_utils import (
     get_mysql_connection_params,
     get_unix_socket,
     is_mysql_env,
+    resolve_sqlite_path,
 )
 from services.user_service.storage.models import User, UserBase
 
@@ -28,14 +29,8 @@ def is_mysql() -> bool:
 
 
 def get_sqlite_path() -> str:
-    custom_path = os.getenv("USER_DATABASE_PATH") or os.getenv("DATABASE_PATH")
-    if custom_path:
-        return custom_path
-
     backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-    data_dir = os.path.join(backend_dir, "data")
-    os.makedirs(data_dir, exist_ok=True)
-    return os.path.join(data_dir, "users.db")
+    return resolve_sqlite_path("USER_DATABASE_PATH", backend_dir, "users.db")
 
 
 def get_database_url() -> str:

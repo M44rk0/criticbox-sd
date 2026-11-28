@@ -1,14 +1,13 @@
 import os
 import sys
-from concurrent import futures
 
-import grpc
 from dotenv import load_dotenv
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from common.grpc_resilience import resolve_service_port, serve_grpc
 from common.telemetry import configure_service_logger, traced_rpc
 from generated import user_pb2 as u_pb2
 from generated import user_pb2_grpc as u_pb2_grpc
@@ -18,7 +17,7 @@ load_dotenv()
 
 logger = configure_service_logger("UserService")
 
-PORT = int(os.getenv("USER_SERVICE_PORT", "50053"))
+PORT = resolve_service_port("USER_SERVICE_PORT", 50053)
 
 
 class UserServiceServicer(u_pb2_grpc.UserServiceServicer):
@@ -157,13 +156,14 @@ class UserServiceServicer(u_pb2_grpc.UserServiceServicer):
 
 
 def serve():
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
-    u_pb2_grpc.add_UserServiceServicer_to_server(UserServiceServicer(), server)
-    server_address = f"0.0.0.0:{PORT}"
-    server.add_insecure_port(server_address)
-    logger.info("Servidor gRPC UserService escutando em %s", server_address)
-    server.start()
-    server.wait_for_termination()
+    port = resolve_service_port("USER_SERVICE_PORT", 50053)
+    serve_grpc(
+        u_pb2_grpc.add_UserServiceServicer_to_server,
+        UserServiceServicer(),
+        port,
+        "UserService",
+        logger,
+    )
 
 
 if __name__ == "__main__":

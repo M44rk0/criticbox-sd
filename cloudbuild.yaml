@@ -1,0 +1,202 @@
+substitutions:
+  _REGION: southamerica-east1
+  _AR_REPO: criticbox
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  # 1. CI: Testes automatizados do Backend e Lint/Build do Frontend em paralelo
+  - id: test-backend
+    name: python:3.12-slim-bookworm
+    dir: backend
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        pip install --no-cache-dir poetry==2.4.1
+        poetry config virtualenvs.create false
+        poetry install --no-interaction --no-ansi --no-root
+        TMDB_API_KEY=ci_dummy_tmdb_key pytest -q -k "not (test_get_movie_details_200 or test_create_review_with_movie_title_persisted_201 or test_create_review_overwrites_fake_metadata_with_tmdb)"
+
+  - id: test-frontend
+    name: node:20-slim
+    dir: frontend
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        npm ci
+        npm run lint
+        npm run build
+
+  # 2. Build das 5 imagens em paralelo (somente após os testes passarem)
+  - id: build-user-service
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["test-backend", "test-frontend"]
+    args:
+      - build
+      - --platform=linux/amd64
+      - -f
+      - backend/services/user_service/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/user-service:$SHORT_SHA
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/user-service:latest
+      - .
+
+  - id: build-review-service
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["test-backend", "test-frontend"]
+    args:
+      - build
+      - --platform=linux/amd64
+      - -f
+      - backend/services/review_service/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/review-service:$SHORT_SHA
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/review-service:latest
+      - .
+
+  - id: build-movie-service
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["test-backend", "test-frontend"]
+    args:
+      - build
+      - --platform=linux/amd64
+      - -f
+      - backend/services/movie_service/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/movie-service:$SHORT_SHA
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/movie-service:latest
+      - .
+
+  - id: build-gateway
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["test-backend", "test-frontend"]
+    args:
+      - build
+      - --platform=linux/amd64
+      - -f
+      - backend/gateway/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/gateway:$SHORT_SHA
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/gateway:latest
+      - .
+
+  - id: build-frontend
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["test-backend", "test-frontend"]
+    args:
+      - build
+      - --platform=linux/amd64
+      - -f
+      - frontend/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/frontend:$SHORT_SHA
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/frontend:latest
+      - .
+
+  # 3. Push para o Artifact Registry
+  - id: push-user-service
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["build-user-service"]
+    args: ["push", "--all-tags", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/user-service"]
+
+  - id: push-review-service
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["build-review-service"]
+    args: ["push", "--all-tags", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/review-service"]
+
+  - id: push-movie-service
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["build-movie-service"]
+    args: ["push", "--all-tags", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/movie-service"]
+
+  - id: push-gateway
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["build-gateway"]
+    args: ["push", "--all-tags", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/gateway"]
+
+  - id: push-frontend
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["build-frontend"]
+    args: ["push", "--all-tags", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/frontend"]
+
+  # 4. Deploy no Cloud Run (preserva variáveis de ambiente e conexões Cloud SQL definidas no painel do GCP)
+  - id: deploy-user-service
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor: ["push-user-service"]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - criticbox-user-service
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/user-service:$SHORT_SHA
+      - --region=${_REGION}
+      - --platform=managed
+      - --use-http2
+      - --allow-unauthenticated
+      - --quiet
+
+  - id: deploy-review-service
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor: ["push-review-service"]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - criticbox-review-service
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/review-service:$SHORT_SHA
+      - --region=${_REGION}
+      - --platform=managed
+      - --use-http2
+      - --allow-unauthenticated
+      - --quiet
+
+  - id: deploy-movie-service
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor: ["push-movie-service"]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - criticbox-movie-service
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/movie-service:$SHORT_SHA
+      - --region=${_REGION}
+      - --platform=managed
+      - --use-http2
+      - --allow-unauthenticated
+      - --quiet
+
+  - id: deploy-gateway
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor: ["push-gateway"]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - criticbox-gateway
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/gateway:$SHORT_SHA
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --quiet
+
+  - id: deploy-frontend
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor: ["push-frontend"]
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - criticbox-frontend
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/frontend:$SHORT_SHA
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --quiet

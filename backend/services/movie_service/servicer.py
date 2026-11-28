@@ -10,7 +10,8 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from common.telemetry import TraceClientInterceptor, configure_service_logger, traced_rpc
+from common.grpc_resilience import create_grpc_channel, resolve_service_port, serve_grpc
+from common.telemetry import configure_service_logger, traced_rpc
 from generated import movie_pb2 as m_pb2
 from generated import movie_pb2_grpc as m_pb2_grpc
 from generated import review_pb2 as r_pb2
@@ -21,7 +22,7 @@ load_dotenv()
 
 logger = configure_service_logger("MovieService")
 
-PORT = int(os.getenv("MOVIE_SERVICE_PORT", "50051"))
+PORT = resolve_service_port("MOVIE_SERVICE_PORT", 50051)
 REVIEW_HOST = os.getenv("REVIEW_SERVICE_HOST", "localhost")
 REVIEW_PORT = os.getenv("REVIEW_SERVICE_PORT", "50052")
 
@@ -33,9 +34,15 @@ _DETAILS_EXECUTOR = futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix
 def _get_review_stub() -> r_pb2_grpc.ReviewServiceStub:
     global _review_channel, _review_stub
     if _review_channel is None or _review_stub is None:
-        target = f"{REVIEW_HOST}:{REVIEW_PORT}"
-        logger.info("Criando canal persistente com ReviewService em %s (com rastreabilidade)", target)
-        _review_channel = grpc.intercept_channel(grpc.insecure_channel(target), TraceClientInterceptor())
+        host = os.getenv("REVIEW_SERVICE_HOST", REVIEW_HOST)
+        port = os.getenv("REVIEW_SERVICE_PORT")
+        _review_channel, target, tls_enabled = create_grpc_channel(
+            host,
+            port,
+            default_port=int(REVIEW_PORT),
+            max_attempts=2,
+        )
+        logger.info("Criando canal persistente com ReviewService em %s (TLS=%s, retries+trace)", target, tls_enabled)
         _review_stub = r_pb2_grpc.ReviewServiceStub(_review_channel)
     return _review_stub
 
@@ -43,7 +50,7 @@ def _get_review_stub() -> r_pb2_grpc.ReviewServiceStub:
 def _fetch_movie_stats_via_grpc(tmdb_id: int) -> tuple[float, int]:
     try:
         stub = _get_review_stub()
-        response = stub.GetMovieStats(r_pb2.MovieStatsRequest(tmdb_id=tmdb_id), timeout=2.0)
+        response = stub.GetMovieStats(r_pb2.MovieStatsRequest(tmdb_id=tmdb_id), timeout=1.5)
         return response.average_rating, response.total_count
     except grpc.RpcError as e:
         logger.warning("Falha na chamada gRPC inter-serviço (ReviewService): %s", e)
@@ -55,7 +62,7 @@ def _fetch_batch_movie_stats_via_grpc(tmdb_ids: list[int]) -> dict[int, tuple[fl
         return {}
     try:
         stub = _get_review_stub()
-        response = stub.GetBatchMovieStats(r_pb2.BatchMovieStatsRequest(tmdb_ids=tmdb_ids), timeout=3.0)
+        response = stub.GetBatchMovieStats(r_pb2.BatchMovieStatsRequest(tmdb_ids=tmdb_ids), timeout=1.5)
         result = {}
         for tid, stat in response.stats.items():
             result[tid] = (stat.average_rating, stat.total_count)
@@ -71,7 +78,7 @@ def _fetch_user_reviews_via_grpc(user_id: str) -> list[dict]:
     try:
         stub = _get_review_stub()
         req = r_pb2.UserReviewsRequest(user_id=str(user_id).strip(), username=str(user_id).strip())
-        res = stub.GetReviewsByUser(req, timeout=3.0)
+        res = stub.GetReviewsByUser(req, timeout=1.5)
         return [
             {
                 "tmdb_id": r.tmdb_id,
@@ -88,8 +95,8 @@ def _fetch_user_reviews_via_grpc(user_id: str) -> list[dict]:
 
 def _to_movie_summary_pb(item: dict, stats_map: dict[int, tuple[float, int]] | None = None) -> m_pb2.MovieSummary:
     tmdb_id = item.get("id", 0)
-    if stats_map is not None and tmdb_id in stats_map:
-        avg_rating, total_count = stats_map[tmdb_id]
+    if stats_map is not None:
+        avg_rating, total_count = stats_map.get(tmdb_id, (0.0, 0))
     else:
         avg_rating, total_count = _fetch_movie_stats_via_grpc(tmdb_id)
 
@@ -356,15 +363,20 @@ def warm_initial_catalog() -> None:
 
 
 def serve():
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
-    m_pb2_grpc.add_MovieServiceServicer_to_server(MovieServiceServicer(), server)
-    server_address = f"0.0.0.0:{PORT}"
-    server.add_insecure_port(server_address)
-    logger.info("Servidor gRPC MovieService escutando em %s", server_address)
-    if "PYTEST_CURRENT_TEST" not in os.environ and os.getenv("DISABLE_CACHE_WARM", "").lower() not in ("1", "true"):
-        threading.Thread(target=warm_initial_catalog, daemon=True, name="MovieCacheWarmer").start()
-    server.start()
-    server.wait_for_termination()
+    port = resolve_service_port("MOVIE_SERVICE_PORT", 50051)
+
+    def _start_warmer():
+        if "PYTEST_CURRENT_TEST" not in os.environ and os.getenv("DISABLE_CACHE_WARM", "").lower() not in ("1", "true"):
+            threading.Thread(target=warm_initial_catalog, daemon=True, name="MovieCacheWarmer").start()
+
+    serve_grpc(
+        m_pb2_grpc.add_MovieServiceServicer_to_server,
+        MovieServiceServicer(),
+        port,
+        "MovieService",
+        logger,
+        on_start=_start_warmer,
+    )
 
 
 if __name__ == "__main__":

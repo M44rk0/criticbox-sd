@@ -100,6 +100,11 @@ def root(request: Request):
     }
 
 
+@app.get("/health", summary="Healthcheck para Cloud Run e Docker")
+def health():
+    return {"status": "ok"}
+
+
 @app.get("/app", summary="Acessa o app React construído")
 def app_frontend():
     react_index = os.path.join(FRONTEND_DIST_DIR, "index.html")
@@ -126,7 +131,9 @@ def spa_fallback(request: Request, full_path: str):
 
 
 def start():
-    uvicorn.run("gateway.main:app", host="0.0.0.0", port=int(os.getenv("API_PORT", "8000")), reload=True)
+    port = int(os.getenv("PORT") or os.getenv("API_PORT") or "8000")
+    reload_enabled = os.getenv("API_RELOAD", "").strip().lower() in ("1", "true", "yes")
+    uvicorn.run("gateway.main:app", host="0.0.0.0", port=port, reload=reload_enabled)
 
 
 if __name__ == "__main__":

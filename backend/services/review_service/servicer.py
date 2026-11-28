@@ -1,15 +1,14 @@
 import os
 import sys
-from concurrent import futures
 from datetime import datetime, timezone
 
-import grpc
 from dotenv import load_dotenv
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from common.grpc_resilience import resolve_service_port, serve_grpc
 from common.telemetry import configure_service_logger, traced_rpc
 from generated import review_pb2 as r_pb2
 from generated import review_pb2_grpc as r_pb2_grpc
@@ -20,7 +19,7 @@ load_dotenv()
 
 logger = configure_service_logger("ReviewService")
 
-PORT = int(os.getenv("REVIEW_SERVICE_PORT", "50052"))
+PORT = resolve_service_port("REVIEW_SERVICE_PORT", 50052)
 
 
 def _build_review_item_pb(r: dict, default_title: str = "") -> r_pb2.ReviewItem:
@@ -332,13 +331,14 @@ class ReviewServiceServicer(r_pb2_grpc.ReviewServiceServicer):
 
 
 def serve():
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
-    r_pb2_grpc.add_ReviewServiceServicer_to_server(ReviewServiceServicer(), server)
-    server_address = f"0.0.0.0:{PORT}"
-    server.add_insecure_port(server_address)
-    logger.info("Servidor gRPC ReviewService escutando em %s", server_address)
-    server.start()
-    server.wait_for_termination()
+    port = resolve_service_port("REVIEW_SERVICE_PORT", 50052)
+    serve_grpc(
+        r_pb2_grpc.add_ReviewServiceServicer_to_server,
+        ReviewServiceServicer(),
+        port,
+        "ReviewService",
+        logger,
+    )
 
 
 if __name__ == "__main__":

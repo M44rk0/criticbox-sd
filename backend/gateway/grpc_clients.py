@@ -1,7 +1,6 @@
 import os
 import sys
 
-import grpc
 from dotenv import load_dotenv
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -10,7 +9,8 @@ if BASE_DIR not in sys.path:
 
 from google.protobuf.json_format import MessageToDict
 
-from common.telemetry import TraceClientInterceptor, configure_service_logger
+from common.grpc_resilience import create_grpc_channel
+from common.telemetry import configure_service_logger
 from generated import movie_pb2 as m_pb2
 from generated import movie_pb2_grpc as m_pb2_grpc
 from generated import review_pb2 as r_pb2
@@ -113,31 +113,36 @@ class GatewayGRPCManager:
 
     def _init_channels(self):
         user_host = os.getenv("USER_SERVICE_HOST", USER_HOST)
-        user_port = os.getenv("USER_SERVICE_PORT", USER_PORT)
+        user_port = os.getenv("USER_SERVICE_PORT")
         movie_host = os.getenv("MOVIE_SERVICE_HOST", MOVIE_HOST)
-        movie_port = os.getenv("MOVIE_SERVICE_PORT", MOVIE_PORT)
+        movie_port = os.getenv("MOVIE_SERVICE_PORT")
         review_host = os.getenv("REVIEW_SERVICE_HOST", REVIEW_HOST)
-        review_port = os.getenv("REVIEW_SERVICE_PORT", REVIEW_PORT)
+        review_port = os.getenv("REVIEW_SERVICE_PORT")
 
-        user_target = f"{user_host}:{user_port}"
-        movie_target = f"{movie_host}:{movie_port}"
-        review_target = f"{review_host}:{review_port}"
+        self.user_channel, user_target, user_tls = create_grpc_channel(
+            user_host, user_port, default_port=int(USER_PORT)
+        )
+        self.user_stub = u_pb2_grpc.UserServiceStub(self.user_channel)
+
+        self.movie_channel, movie_target, movie_tls = create_grpc_channel(
+            movie_host, movie_port, default_port=int(MOVIE_PORT)
+        )
+        self.movie_stub = m_pb2_grpc.MovieServiceStub(self.movie_channel)
+
+        self.review_channel, review_target, review_tls = create_grpc_channel(
+            review_host, review_port, default_port=int(REVIEW_PORT)
+        )
+        self.review_stub = r_pb2_grpc.ReviewServiceStub(self.review_channel)
+
         logger.info(
-            "Inicializando canais gRPC: User -> %s | Movie -> %s | Review -> %s",
+            "Inicializando canais gRPC (TLS=%s/%s/%s): User -> %s | Movie -> %s | Review -> %s",
+            user_tls,
+            movie_tls,
+            review_tls,
             user_target,
             movie_target,
             review_target,
         )
-
-        trace_interceptor = TraceClientInterceptor()
-        self.user_channel = grpc.intercept_channel(grpc.insecure_channel(user_target), trace_interceptor)
-        self.user_stub = u_pb2_grpc.UserServiceStub(self.user_channel)
-
-        self.movie_channel = grpc.intercept_channel(grpc.insecure_channel(movie_target), trace_interceptor)
-        self.movie_stub = m_pb2_grpc.MovieServiceStub(self.movie_channel)
-
-        self.review_channel = grpc.intercept_channel(grpc.insecure_channel(review_target), trace_interceptor)
-        self.review_stub = r_pb2_grpc.ReviewServiceStub(self.review_channel)
 
     def close_channels(self):
         if self.user_channel:
@@ -149,7 +154,7 @@ class GatewayGRPCManager:
 
     def search_movies(self, query: str, page: int = 1) -> dict:
         req = m_pb2.SearchMoviesRequest(query=query, page=page)
-        res = self.movie_stub.SearchMovies(req, timeout=5.0)
+        res = self.movie_stub.SearchMovies(req, timeout=6.0)
         return {
             "page": res.page,
             "total_results": res.total_results,
@@ -159,7 +164,7 @@ class GatewayGRPCManager:
 
     def get_trending_movies(self, time_window: str = "week", page: int = 1) -> dict:
         req = m_pb2.TrendingMoviesRequest(time_window=time_window, page=page)
-        res = self.movie_stub.GetTrendingMovies(req, timeout=5.0)
+        res = self.movie_stub.GetTrendingMovies(req, timeout=6.0)
         return {
             "page": res.page,
             "total_results": res.total_results,
@@ -169,7 +174,7 @@ class GatewayGRPCManager:
 
     def get_trending_tv(self, time_window: str = "week", page: int = 1) -> dict:
         req = m_pb2.TrendingMoviesRequest(time_window=time_window, page=page)
-        res = self.movie_stub.GetTrendingTV(req, timeout=5.0)
+        res = self.movie_stub.GetTrendingTV(req, timeout=6.0)
         return {
             "page": res.page,
             "total_results": res.total_results,
@@ -179,7 +184,7 @@ class GatewayGRPCManager:
 
     def get_recommendations(self, user_id: str = "", page: int = 1) -> dict:
         req = m_pb2.RecommendationsRequest(user_id=user_id, page=page)
-        res = self.movie_stub.GetRecommendations(req, timeout=8.0)
+        res = self.movie_stub.GetRecommendations(req, timeout=10.0)
         return {
             "page": res.page,
             "total_results": res.total_results,
@@ -189,7 +194,7 @@ class GatewayGRPCManager:
 
     def get_now_playing_movies(self, page: int = 1) -> dict:
         req = m_pb2.NowPlayingRequest(page=page)
-        res = self.movie_stub.GetNowPlayingMovies(req, timeout=5.0)
+        res = self.movie_stub.GetNowPlayingMovies(req, timeout=6.0)
         return {
             "page": res.page,
             "total_results": res.total_results,
@@ -202,7 +207,7 @@ class GatewayGRPCManager:
             return None
         try:
             req = m_pb2.MovieDetailsRequest(tmdb_id=tmdb_id, media_type=media_type)
-            res = self.movie_stub.GetMovieDetails(req, timeout=5.0)
+            res = self.movie_stub.GetMovieDetails(req, timeout=6.0)
         except (ValueError, OverflowError):
             return None
         if not res.found:

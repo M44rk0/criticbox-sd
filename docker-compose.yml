@@ -1,0 +1,110 @@
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-criticbox_local_pw}
+      MYSQL_DATABASE: criticbox_users
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_PASSWORD:-criticbox_local_pw}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  user-service:
+    build:
+      context: .
+      dockerfile: backend/services/user_service/Dockerfile
+      platforms:
+        - linux/amd64
+    environment:
+      PORT: "50053"
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: ${DB_PASSWORD:-criticbox_local_pw}
+      USER_DB_NAME: criticbox_users
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:50053:50053"
+
+  review-service:
+    build:
+      context: .
+      dockerfile: backend/services/review_service/Dockerfile
+      platforms:
+        - linux/amd64
+    environment:
+      PORT: "50052"
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: ${DB_PASSWORD:-criticbox_local_pw}
+      REVIEW_DB_NAME: criticbox_reviews
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:50052:50052"
+
+  movie-service:
+    build:
+      context: .
+      dockerfile: backend/services/movie_service/Dockerfile
+      platforms:
+        - linux/amd64
+    environment:
+      PORT: "50051"
+      REVIEW_SERVICE_HOST: review-service
+      REVIEW_SERVICE_PORT: "50052"
+      GRPC_USE_TLS: "false"
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+    depends_on:
+      - review-service
+    ports:
+      - "127.0.0.1:50051:50051"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: backend/gateway/Dockerfile
+      platforms:
+        - linux/amd64
+    environment:
+      PORT: "8000"
+      USER_SERVICE_HOST: user-service
+      USER_SERVICE_PORT: "50053"
+      MOVIE_SERVICE_HOST: movie-service
+      MOVIE_SERVICE_PORT: "50051"
+      REVIEW_SERVICE_HOST: review-service
+      REVIEW_SERVICE_PORT: "50052"
+      GRPC_USE_TLS: "false"
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-criticbox_sd_super_secret_jwt_key_2026}
+    depends_on:
+      - user-service
+      - movie-service
+      - review-service
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      platforms:
+        - linux/amd64
+    environment:
+      PORT: "8080"
+      GATEWAY_URL: http://gateway:8000
+    depends_on:
+      - gateway
+    ports:
+      - "127.0.0.1:5173:8080"
+
+volumes:
+  mysql_data:
