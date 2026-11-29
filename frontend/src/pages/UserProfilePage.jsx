@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { useReviewModal } from '../context/ReviewModalContext';
+import { useActivity } from '../context/ActivityContext';
 import {
   getUserProfile,
   followUser,
@@ -26,35 +28,48 @@ import {
   getUserFollowers,
   getUserFollowing,
 } from '../api/social';
-import { getUserReviews } from '../api/reviews';
-import { getUserWatched, getUserFavorites } from '../api/activity';
+import { getUserReviews, getMyReviews } from '../api/reviews';
+import {
+  getUserWatched,
+  getUserFavorites,
+  getMyWatched,
+  getMyFavorites,
+} from '../api/activity';
 import { getMovieDetails } from '../api/movies';
+import { getClientToken } from '../api/client';
 import {
   computeReviewStats,
   computeActivityStats,
   filterActivityItems,
 } from '../utils/activityHelpers';
-import { isAnime } from '../utils/media';
+import { isAnime, isEpisodic } from '../utils/media';
 import ReviewCard from '../components/ReviewCard';
 import MediaActivityGrid from '../components/MediaActivityGrid';
 import './MyBoxPage.css';
 import './UserProfilePage.css';
 
 function CategorySearchToolbar({
-  totalCount,
-  stats,
+  counts,
+  showAnimeTab,
   activeCategory,
   onSelectCategory,
+  showUnreviewedFilter = false,
+  reviewFilter = 'all',
+  onReviewFilterChange,
+  unreviewedCount = 0,
   searchQuery,
   onSearchChange,
   placeholder,
 }) {
   const categories = [
-    { id: 'all', label: 'Todas', count: totalCount },
-    { id: 'movie', label: 'Filmes', count: stats.moviesCount },
-    { id: 'tv', label: 'Séries', count: stats.tvCount },
-    { id: 'anime', label: 'Animes', count: stats.animeCount },
+    { id: 'all', label: 'Todas', count: counts.all },
+    { id: 'movie', label: 'Filmes', count: counts.movie },
+    { id: 'tv', label: 'Séries', count: counts.tv },
   ];
+
+  if (showAnimeTab) {
+    categories.push({ id: 'anime', label: 'Animes', count: counts.anime });
+  }
 
   return (
     <div className="my-box-toolbar">
@@ -64,6 +79,8 @@ function CategorySearchToolbar({
             <button
               key={cat.id}
               type="button"
+              role="tab"
+              aria-selected={activeCategory === cat.id}
               className={`my-box-seg-btn ${activeCategory === cat.id ? 'active' : ''}`}
               onClick={() => onSelectCategory(cat.id)}
             >
@@ -72,26 +89,55 @@ function CategorySearchToolbar({
             </button>
           ))}
         </div>
+
+        {showUnreviewedFilter && (
+          <div className="my-box-segmented-tabs my-box-status-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={reviewFilter === 'all'}
+              className={`my-box-seg-btn ${reviewFilter === 'all' ? 'active' : ''}`}
+              onClick={() => onReviewFilterChange('all')}
+            >
+              <span>Todos</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={reviewFilter === 'unreviewed'}
+              className={`my-box-seg-btn ${reviewFilter === 'unreviewed' ? 'active' : ''}`}
+              onClick={() => onReviewFilterChange('unreviewed')}
+              title="Mostrar apenas títulos assistidos que ainda não possuem avaliação"
+            >
+              <span>Não Avaliados</span>
+              <span className="my-box-tab-count">{unreviewedCount}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className="my-box-search-field">
-        <Search size={14} className="my-box-search-icon" />
-        <input
-          type="text"
-          className="my-box-search-input"
-          placeholder={placeholder}
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-        />
-        {searchQuery && (
-          <button
-            type="button"
-            className="my-box-search-clear"
-            onClick={() => onSearchChange('')}
-          >
-            <X size={13} />
-          </button>
-        )}
+      <div className="my-box-toolbar-right">
+        <div className="my-box-search-field">
+          <Search size={14} className="my-box-search-icon" />
+          <input
+            type="text"
+            className="my-box-search-input"
+            placeholder={placeholder}
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="my-box-search-clear"
+              onClick={() => onSearchChange('')}
+              title="Limpar busca"
+              aria-label="Limpar busca"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -117,9 +163,11 @@ export default function UserProfilePage() {
   const { username: rawUsername } = useParams();
   const username = (rawUsername || '').replace(/^@+/, '').trim();
   const navigate = useNavigate();
-  const { isLoggedIn, username: authUsername, openAuth } = useAuth();
+  const { isLoggedIn, username: authUsername, token, openAuth } = useAuth();
   const cleanAuthUser = (authUsername || '').replace(/^@+/, '').trim();
   const { showToast } = useToast();
+  const { reviewRevision } = useReviewModal();
+  const { activityRevision, seedActivityItems } = useActivity();
 
   const [profile, setProfile] = useState(null);
   const [reviews, setReviews] = useState([]);
@@ -133,55 +181,110 @@ export default function UserProfilePage() {
   const [activeTab, setActiveTab] = useState('dossier');
   const [socialSubTab, setSocialSubTab] = useState('followers');
   const [activeCategory, setActiveCategory] = useState('all');
+  const [reviewFilter, setReviewFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [isPublicPreview, setIsPublicPreview] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 768px)').matches : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const media = window.matchMedia('(max-width: 768px)');
+    const onChange = (e) => setIsMobileViewport(e.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [socialLoading, setSocialLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
+  const loadedUsernameRef = useRef('');
+  const isInitialLoadRef = useRef(true);
+
   const isSelf = Boolean(
-    cleanAuthUser &&
+    isLoggedIn &&
+      cleanAuthUser &&
       username &&
       cleanAuthUser.toLowerCase() === username.toLowerCase()
   );
 
-  // Reset de abas e estado ao navegar entre diferentes perfis de usuários
+  // Quando o dono ativa "Ver como visitante", toda a UI alterna para o modo público fiel
+  const showPublicPreview = isSelf && isPublicPreview;
+  const effectiveIsSelf = isSelf && !showPublicPreview;
+
+  // Reset de abas, prévia e filtros ao navegar para outro usuário
   useEffect(() => {
     setActiveTab('dossier');
     setSocialSubTab('followers');
     setActiveCategory('all');
+    setReviewFilter('all');
     setSearchQuery('');
+    setIsPublicPreview(false);
     setFollowers([]);
     setFollowing([]);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [username]);
 
-  // Carregamento de dados principais do perfil
+  // Carregamento principal (usa endpoints autenticados com dados privados quando for o próprio usuário)
   useEffect(() => {
     let isMounted = true;
+    const isSameUserReload =
+      loadedUsernameRef.current.toLowerCase() === username.toLowerCase();
+
     async function loadData() {
       if (!username) return;
-      if (!profile) setLoading(true);
+      if (!isSameUserReload) {
+        setLoading(true);
+        isInitialLoadRef.current = true;
+      }
+
+      const usePrivateOwnerEndpoints = isSelf && Boolean(token || getClientToken());
+
       try {
         const [profData, revData, watchData, favData] = await Promise.all([
           getUserProfile(username).catch(() => null),
-          getUserReviews(username).catch(() => []),
-          getUserWatched(username).catch(() => []),
-          getUserFavorites(username).catch(() => []),
+          (usePrivateOwnerEndpoints
+            ? getMyReviews()
+            : getUserReviews(username)
+          ).catch(() => []),
+          (usePrivateOwnerEndpoints
+            ? getMyWatched(1, 100)
+            : getUserWatched(username, 1, 100)
+          ).catch(() => []),
+          (usePrivateOwnerEndpoints
+            ? getMyFavorites(1, 100)
+            : getUserFavorites(username, 1, 100)
+          ).catch(() => []),
         ]);
 
-        if (isMounted) {
-          setProfile(profData);
-          setReviews(Array.isArray(revData) ? revData : []);
-          setWatched(Array.isArray(watchData) ? watchData : []);
-          setFavorites(Array.isArray(favData) ? favData : []);
+        if (!isMounted) return;
+
+        const revList = Array.isArray(revData) ? revData : [];
+        const watList = Array.isArray(watchData) ? watchData : [];
+        const favList = Array.isArray(favData) ? favData : [];
+
+        setProfile(profData);
+        setReviews(revList);
+        setWatched(watList);
+        setFavorites(favList);
+
+        if (usePrivateOwnerEndpoints) {
+          seedActivityItems(watList, 'watched');
+          seedActivityItems(favList, 'favorite');
         }
+
+        loadedUsernameRef.current = username;
       } catch {
         if (isMounted) {
-          showToast('Erro ao carregar dossiê do perfil.', true);
+          showToast('Erro ao carregar perfil.', true);
         }
       } finally {
-        if (isMounted) setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+          isInitialLoadRef.current = false;
+        }
       }
     }
 
@@ -189,7 +292,52 @@ export default function UserProfilePage() {
     return () => {
       isMounted = false;
     };
-  }, [username]);
+  }, [username, isSelf, token]);
+
+  // Sincronização silenciosa ao criar ou excluir uma avaliação
+  useEffect(() => {
+    if (!isSelf || !isLoggedIn || reviewRevision === 0 || isInitialLoadRef.current) return;
+    let isMounted = true;
+
+    Promise.all([getMyReviews().catch(() => null), getMyWatched(1, 100).catch(() => null)]).then(
+      ([revData, watData]) => {
+        if (!isMounted) return;
+        if (Array.isArray(revData)) setReviews(revData);
+        if (Array.isArray(watData)) {
+          setWatched(watData);
+          seedActivityItems(watData, 'watched');
+        }
+      }
+    );
+
+    return () => {
+      isMounted = false;
+    };
+  }, [reviewRevision, isSelf, isLoggedIn]);
+
+  // Sincronização silenciosa ao marcar/desmarcar assistidos ou favoritos
+  useEffect(() => {
+    if (!isSelf || !isLoggedIn || activityRevision === 0 || isInitialLoadRef.current) return;
+    let isMounted = true;
+
+    Promise.all([getMyWatched(1, 100).catch(() => null), getMyFavorites(1, 100).catch(() => null)]).then(
+      ([watData, favData]) => {
+        if (!isMounted) return;
+        if (Array.isArray(watData)) {
+          setWatched(watData);
+          seedActivityItems(watData, 'watched');
+        }
+        if (Array.isArray(favData)) {
+          setFavorites(favData);
+          seedActivityItems(favData, 'favorite');
+        }
+      }
+    );
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activityRevision, isSelf, isLoggedIn]);
 
   // Carrega seguidores e seguindo sob demanda
   useEffect(() => {
@@ -252,9 +400,58 @@ export default function UserProfilePage() {
     }
   };
 
+  // Ao apagar uma crítica, mantém a obra marcada como assistida sem avaliação vinculada
+  const handleDeleteReview = (deletedId) => {
+    const deletedRev = reviews.find((r) => (r.review_id || r.id) === deletedId);
+    setReviews((prev) => prev.filter((r) => (r.review_id || r.id) !== deletedId));
+
+    if (deletedRev) {
+      setWatched((prev) =>
+        prev.map((w) => {
+          if (
+            Number(w.tmdb_id) === Number(deletedRev.tmdb_id) &&
+            (w.media_type || 'movie') === (deletedRev.media_type || 'movie')
+          ) {
+            return {
+              ...w,
+              has_review: false,
+              user_rating: 0,
+              review_id: '',
+            };
+          }
+          return w;
+        })
+      );
+    }
+  };
+
   const reviewStats = useMemo(() => computeReviewStats(reviews), [reviews]);
   const watchedStats = useMemo(() => computeActivityStats(watched), [watched]);
   const favoriteStats = useMemo(() => computeActivityStats(favorites), [favorites]);
+
+  const unreviewedCategoryCounts = useMemo(() => {
+    let all = 0;
+    let movie = 0;
+    let tv = 0;
+    let anime = 0;
+    watched.forEach((w) => {
+      if (!w.has_review) {
+        all++;
+        if (isAnime(w)) anime++;
+        else if (isEpisodic(w)) tv++;
+        else movie++;
+      }
+    });
+    return { all, movie, tv, anime };
+  }, [watched]);
+
+  const hasAnyAnime = useMemo(() => {
+    return (
+      (reviewStats.animeCount || 0) > 0 ||
+      (watchedStats.animeCount || 0) > 0 ||
+      (favoriteStats.animeCount || 0) > 0
+    );
+  }, [reviewStats, watchedStats, favoriteStats]);
 
   const postersMap = useMemo(() => {
     const map = { ...dynamicPosters };
@@ -345,8 +542,8 @@ export default function UserProfilePage() {
     [reviews, activeCategory, searchQuery]
   );
   const filteredWatched = useMemo(
-    () => filterActivityItems(watched, activeCategory, searchQuery),
-    [watched, activeCategory, searchQuery]
+    () => filterActivityItems(watched, activeCategory, searchQuery, effectiveIsSelf ? reviewFilter : 'all'),
+    [watched, activeCategory, searchQuery, effectiveIsSelf, reviewFilter]
   );
   const filteredFavorites = useMemo(
     () => filterActivityItems(favorites, activeCategory, searchQuery),
@@ -361,12 +558,34 @@ export default function UserProfilePage() {
   const switchTab = (tabId) => {
     setActiveTab(tabId);
     setActiveCategory('all');
+    setReviewFilter('all');
     setSearchQuery('');
   };
 
   const resetFilters = () => {
     setActiveCategory('all');
+    setReviewFilter('all');
     setSearchQuery('');
+  };
+
+  const renderProfileReviewCard = (rev) => {
+    const displayReview = showPublicPreview
+      ? { ...rev, custom_rating: null, watched_with: '', viewing_venue: '' }
+      : rev;
+
+    return (
+      <ReviewCard
+        key={rev.review_id || rev.id}
+        review={displayReview}
+        posterUrl={resolvePoster(rev)}
+        showPoster={true}
+        onDelete={effectiveIsSelf ? handleDeleteReview : null}
+        canDelete={effectiveIsSelf}
+        variant="editorial"
+        context={effectiveIsSelf ? 'my-box' : 'profile'}
+        isAnime={isAnime(rev)}
+      />
+    );
   };
 
   if (loading) {
@@ -374,7 +593,7 @@ export default function UserProfilePage() {
       <div className="user-profile-page">
         <div className="my-box-loading">
           <span className="my-box-loading-indicator" />
-          <span>Acessando dossiê cinematográfico de {username}...</span>
+          <span>Carregando perfil de {username}...</span>
         </div>
       </div>
     );
@@ -391,7 +610,7 @@ export default function UserProfilePage() {
           <p className="my-box-empty-desc" style={{ maxWidth: '420px', marginBottom: '24px' }}>
             Não encontramos nenhum perfil correspondente a <strong>{username}</strong> no Criticbox.
           </p>
-          <button className="nav-btn nav-btn-accent" onClick={() => navigate('/')}>
+          <button type="button" className="nav-btn nav-btn-accent" onClick={() => navigate('/')}>
             <ArrowLeft size={13} style={{ marginRight: '6px' }} />
             VOLTAR AO INÍCIO
           </button>
@@ -401,8 +620,8 @@ export default function UserProfilePage() {
   }
 
   const navTabs = [
-    { id: 'dossier', label: 'DOSSIÊ PRINCIPAL', icon: Award, count: null },
-    { id: 'reviews', label: 'TODAS AS CRÍTICAS', icon: MessageSquare, count: reviews.length },
+    { id: 'dossier', label: 'VISÃO GERAL', icon: Award, count: null },
+    { id: 'reviews', label: 'CRÍTICAS', icon: MessageSquare, count: reviews.length },
     { id: 'watched', label: 'ASSISTIDOS', icon: Eye, count: watched.length },
     { id: 'favorites', label: 'FAVORITOS', icon: Heart, count: favorites.length },
     {
@@ -417,16 +636,44 @@ export default function UserProfilePage() {
 
   return (
     <div className="user-profile-page">
-      {/* 1. MASTHEAD DO DOSSIÊ */}
+      {/* PRÉVIA COMO VISITANTE */}
+      {showPublicPreview && (
+        <div className="profile-public-preview-banner" role="status">
+          <div className="profile-public-preview-info">
+            <Eye size={14} strokeWidth={2.2} aria-hidden="true" />
+            <span className="profile-public-preview-label">MODO VISITANTE</span>
+          </div>
+          <button
+            type="button"
+            className="profile-public-preview-exit"
+            onClick={() => setIsPublicPreview(false)}
+          >
+            <ArrowLeft size={13} strokeWidth={2.2} />
+            <span>VOLTAR AO MEU PERFIL</span>
+          </button>
+        </div>
+      )}
+
+      {/* 1. CABEÇALHO DO PERFIL */}
       <header className="profile-masthead">
         <div className="profile-identity-strip">
           <div className="profile-identity-main">
             <div
-              className={`profile-avatar-wrap ${isSelf ? 'profile-avatar-self' : ''}`}
-              onClick={isSelf ? () => navigate('/editar-perfil') : undefined}
-              title={isSelf ? 'Clique para gerenciar foto de perfil e pilares' : undefined}
-              role={isSelf ? 'button' : undefined}
-              tabIndex={isSelf ? 0 : undefined}
+              className={`profile-avatar-wrap ${effectiveIsSelf ? 'profile-avatar-self' : ''}`}
+              onClick={effectiveIsSelf ? () => navigate('/editar-perfil') : undefined}
+              onKeyDown={
+                effectiveIsSelf
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigate('/editar-perfil');
+                      }
+                    }
+                  : undefined
+              }
+              title={effectiveIsSelf ? 'Clique para editar foto de perfil e seus Top 4 filmes & séries' : undefined}
+              role={effectiveIsSelf ? 'button' : undefined}
+              tabIndex={effectiveIsSelf ? 0 : undefined}
             >
               {profile.avatar_url ? (
                 <img src={profile.avatar_url} alt={profile.username} />
@@ -455,24 +702,38 @@ export default function UserProfilePage() {
 
           <div className="profile-masthead-actions">
             {isSelf ? (
-              <>
+              showPublicPreview ? (
                 <button
                   type="button"
                   className="nav-btn nav-btn-accent"
-                  onClick={() => navigate('/editar-perfil')}
+                  disabled
+                  style={{ opacity: 0.75, cursor: 'default' }}
+                  title="Prévia de como outros usuários veem o botão Seguir no seu perfil"
                 >
-                  <SlidersHorizontal size={13} style={{ marginRight: '6px' }} />
-                  EDITAR PERFIL
+                  <UserPlus size={13} style={{ marginRight: '6px' }} />
+                  SEGUIR
                 </button>
-                <button
-                  type="button"
-                  className="nav-btn nav-btn-ghost"
-                  onClick={() => navigate('/minha-caixa')}
-                >
-                  <Compass size={13} style={{ marginRight: '6px' }} />
-                  MINHA CAIXA
-                </button>
-              </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="nav-btn nav-btn-accent"
+                    onClick={() => navigate('/editar-perfil')}
+                  >
+                    <SlidersHorizontal size={13} style={{ marginRight: '6px' }} />
+                    EDITAR PERFIL
+                  </button>
+                  <button
+                    type="button"
+                    className="nav-btn nav-btn-ghost"
+                    onClick={() => setIsPublicPreview(true)}
+                    title="Veja exatamente como seu perfil aparece para outros usuários"
+                  >
+                    <Eye size={13} style={{ marginRight: '6px' }} />
+                    VER COMO VISITANTE
+                  </button>
+                </>
+              )
             ) : (
               <button
                 type="button"
@@ -499,7 +760,7 @@ export default function UserProfilePage() {
         </div>
       </header>
 
-      {/* 2. NAVEGAÇÃO DO DOSSIÊ */}
+      {/* 2. ABAS DE NAVEGAÇÃO */}
       <nav className="profile-nav-bar" role="tablist">
         {navTabs.map(({ id, label, icon: Icon, count }) => (
           <button
@@ -517,15 +778,16 @@ export default function UserProfilePage() {
         ))}
       </nav>
 
-      {/* 3. VISÃO 1: DOSSIÊ PRINCIPAL */}
+      {/* 3. VISÃO 1: VISÃO GERAL */}
       {activeTab === 'dossier' && (
         <>
           <section className="profile-pillars-section">
             <div className="profile-section-heading">
               <div className="profile-section-title">
                 <span className="profile-section-title-accent">01</span>
-                <span>QUATRO PILARES DA CURADORIA</span>
+                <span>TOP 4 FILMES & SÉRIES</span>
               </div>
+              <span className="profile-section-desc">FAVORITOS DO PERFIL</span>
             </div>
 
             <div className="profile-pillars-grid">
@@ -560,16 +822,16 @@ export default function UserProfilePage() {
                 <div key={`empty-${i}`} className="pillar-empty-card">
                   <span className="pillar-empty-icon">■</span>
                   <span className="pillar-empty-text">
-                    PILAR #{String(fourPillars.length + i + 1).padStart(2, '0')} VAGO
+                    TOP #{String(fourPillars.length + i + 1).padStart(2, '0')} VAZIO
                   </span>
-                  {isSelf && (
+                  {effectiveIsSelf && (
                     <button
                       type="button"
                       className="pillar-empty-btn"
                       onClick={() => navigate('/editar-perfil')}
                     >
                       <Plus size={11} style={{ marginRight: '4px' }} />
-                      DEFINIR PILAR
+                      ESCOLHER FAVORITO
                     </button>
                   )}
                 </div>
@@ -582,7 +844,7 @@ export default function UserProfilePage() {
               <div className="profile-section-heading" style={{ marginBottom: '12px' }}>
                 <div className="profile-section-title">
                   <span className="profile-section-title-accent">02</span>
-                  <span>CADERNO DE CRÍTICAS RECENTES</span>
+                  <span>CRÍTICAS RECENTES</span>
                 </div>
                 <span className="profile-section-desc">{reviews.length} PUBLICAÇÕES</span>
               </div>
@@ -592,37 +854,45 @@ export default function UserProfilePage() {
                   <div className="my-box-empty-icon">
                     <Inbox size={20} />
                   </div>
-                  <h3 className="my-box-empty-title">CADERNO DE CRÍTICAS VAZIO</h3>
+                  <h3 className="my-box-empty-title">
+                    {effectiveIsSelf ? 'SUA CAIXA DE CRÍTICAS ESTÁ VAZIA' : 'NENHUMA CRÍTICA PUBLICADA'}
+                  </h3>
                   <p className="my-box-empty-desc">
-                    Este usuário ainda não redigiu análises críticas sobre as obras assistidas.
+                    {effectiveIsSelf
+                      ? 'Explore o catálogo para registrar suas notas, comentários e detalhes de sessão.'
+                      : 'Este usuário ainda não publicou avaliações sobre os títulos assistidos.'}
                   </p>
-                </div>
-              ) : (
-                <div className="profile-critiques-list">
-                  {reviews.slice(0, 6).map((rev) => (
-                    <ReviewCard
-                      key={rev.review_id || rev.id}
-                      review={rev}
-                      posterUrl={resolvePoster(rev)}
-                      showPoster={true}
-                      canDelete={false}
-                      variant="editorial"
-                      context="profile"
-                      isAnime={isAnime(rev)}
-                    />
-                  ))}
-
-                  {reviews.length > 6 && (
+                  {effectiveIsSelf && (
                     <button
                       type="button"
-                      className="profile-sidebar-view-all"
-                      style={{ padding: '12px', marginTop: '8px' }}
-                      onClick={() => switchTab('reviews')}
+                      className="nav-btn nav-btn-accent"
+                      onClick={() => navigate('/search?filter=trending')}
                     >
-                      VER TODAS AS {reviews.length} CRÍTICAS NO ARQUIVO →
+                      <Compass size={14} style={{ marginRight: '8px' }} />
+                      EXPLORAR CATÁLOGO EM ALTA
                     </button>
                   )}
                 </div>
+              ) : (
+                (() => {
+                  const recentLimit = isMobileViewport ? 3 : 6;
+                  return (
+                    <div className="profile-critiques-list">
+                      {reviews.slice(0, recentLimit).map(renderProfileReviewCard)}
+
+                      {reviews.length > recentLimit && (
+                        <button
+                          type="button"
+                          className="profile-sidebar-view-all"
+                          style={{ padding: '12px', marginTop: '8px' }}
+                          onClick={() => switchTab('reviews')}
+                        >
+                          VER TODAS AS {reviews.length} CRÍTICAS →
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()
               )}
             </div>
 
@@ -768,7 +1038,7 @@ export default function UserProfilePage() {
                   className="profile-sidebar-view-all"
                   onClick={() => switchTab('connections')}
                 >
-                  EXPLORAR REDE DESTE USUÁRIO →
+                  {effectiveIsSelf ? 'VER MINHAS CONEXÕES →' : 'EXPLORAR REDE DESTE USUÁRIO →'}
                 </button>
               </div>
             </aside>
@@ -776,12 +1046,17 @@ export default function UserProfilePage() {
         </>
       )}
 
-      {/* 4. VISÃO 2: TODAS AS CRÍTICAS */}
+      {/* 4. VISÃO 2: CRÍTICAS */}
       {activeTab === 'reviews' && (
         <>
           <CategorySearchToolbar
-            totalCount={reviews.length}
-            stats={reviewStats}
+            counts={{
+              all: reviewStats.total,
+              movie: reviewStats.moviesCount,
+              tv: reviewStats.tvCount,
+              anime: reviewStats.animeCount,
+            }}
+            showAnimeTab={hasAnyAnime || activeCategory === 'anime'}
             activeCategory={activeCategory}
             onSelectCategory={setActiveCategory}
             searchQuery={searchQuery}
@@ -794,10 +1069,24 @@ export default function UserProfilePage() {
               <div className="my-box-empty-icon">
                 <Inbox size={22} />
               </div>
-              <h2 className="my-box-empty-title">NENHUMA CRÍTICA REGISTRADA</h2>
+              <h2 className="my-box-empty-title">
+                {effectiveIsSelf ? 'SUA CAIXA DE CRÍTICAS ESTÁ VAZIA' : 'NENHUMA CRÍTICA REGISTRADA'}
+              </h2>
               <p className="my-box-empty-desc">
-                Este usuário ainda não publicou nenhuma avaliação no Criticbox.
+                {effectiveIsSelf
+                  ? 'Você ainda não registrou nenhuma avaliação crítica. Explore o catálogo para registrar suas notas e comentários.'
+                  : 'Este usuário ainda não publicou nenhuma avaliação no Criticbox.'}
               </p>
+              {effectiveIsSelf && (
+                <button
+                  type="button"
+                  className="nav-btn nav-btn-accent"
+                  onClick={() => navigate('/search?filter=trending')}
+                >
+                  <Compass size={14} style={{ marginRight: '8px' }} />
+                  EXPLORAR CATÁLOGO EM ALTA
+                </button>
+              )}
             </div>
           ) : filteredReviews.length === 0 ? (
             <FilterEmptyCard
@@ -807,18 +1096,7 @@ export default function UserProfilePage() {
             />
           ) : (
             <div className="my-box-reviews-grid">
-              {filteredReviews.map((r) => (
-                <ReviewCard
-                  key={r.review_id || r.id}
-                  review={r}
-                  posterUrl={resolvePoster(r)}
-                  showPoster={true}
-                  canDelete={false}
-                  variant="editorial"
-                  context="profile"
-                  isAnime={isAnime(r)}
-                />
-              ))}
+              {filteredReviews.map(renderProfileReviewCard)}
             </div>
           )}
         </>
@@ -830,14 +1108,27 @@ export default function UserProfilePage() {
         const rawItems = isWatchedTab ? watched : favorites;
         const filteredItems = isWatchedTab ? filteredWatched : filteredFavorites;
         const stats = isWatchedTab ? watchedStats : favoriteStats;
+        const toolbarCounts =
+          isWatchedTab && effectiveIsSelf && reviewFilter === 'unreviewed'
+            ? unreviewedCategoryCounts
+            : {
+                all: stats.total,
+                movie: stats.moviesCount,
+                tv: stats.tvCount,
+                anime: stats.animeCount,
+              };
 
         return (
           <>
             <CategorySearchToolbar
-              totalCount={rawItems.length}
-              stats={stats}
+              counts={toolbarCounts}
+              showAnimeTab={hasAnyAnime || activeCategory === 'anime'}
               activeCategory={activeCategory}
               onSelectCategory={setActiveCategory}
+              showUnreviewedFilter={isWatchedTab && effectiveIsSelf}
+              reviewFilter={reviewFilter}
+              onReviewFilterChange={setReviewFilter}
+              unreviewedCount={watchedStats.unreviewedCount}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               placeholder={
@@ -858,19 +1149,43 @@ export default function UserProfilePage() {
                   {isWatchedTab ? <Eye size={22} /> : <Heart size={22} fill="currentColor" />}
                 </div>
                 <h2 className="my-box-empty-title">
-                  {isWatchedTab ? 'NENHUM TÍTULO ASSISTIDO' : 'NENHUM TÍTULO FAVORITADO'}
+                  {isWatchedTab
+                    ? effectiveIsSelf
+                      ? 'NENHUM TÍTULO MARCADO COMO ASSISTIDO'
+                      : 'NENHUM TÍTULO ASSISTIDO'
+                    : 'NENHUM TÍTULO FAVORITADO'}
                 </h2>
                 <p className="my-box-empty-desc">
                   {isWatchedTab
-                    ? 'Este usuário ainda não registrou obras assistidas.'
-                    : 'Este usuário ainda não marcou obras favoritas.'}
+                    ? effectiveIsSelf
+                      ? 'Marque filmes, séries e animes que você já assistiu pelo catálogo ou pela página do título. Tudo que você avaliar vira automaticamente assistido!'
+                      : 'Este usuário ainda não registrou títulos assistidos.'
+                    : effectiveIsSelf
+                    ? 'Favorite os filmes e séries que marcaram sua trajetória clicando no coração em qualquer pôster ou página de detalhes.'
+                    : 'Este usuário ainda não marcou títulos favoritos.'}
                 </p>
+                {effectiveIsSelf && (
+                  <button
+                    type="button"
+                    className="nav-btn nav-btn-accent"
+                    onClick={() => navigate('/search?filter=trending')}
+                  >
+                    <Compass size={14} style={{ marginRight: '8px' }} />
+                    EXPLORAR CATÁLOGO EM ALTA
+                  </button>
+                )}
               </div>
             ) : filteredItems.length === 0 ? (
               <FilterEmptyCard
-                title="NENHUM TÍTULO ENCONTRADO"
+                title={
+                  isWatchedTab && effectiveIsSelf && reviewFilter === 'unreviewed'
+                    ? 'NENHUM TÍTULO PENDENTE DE CRÍTICA'
+                    : 'NENHUM TÍTULO ENCONTRADO'
+                }
                 description={
-                  isWatchedTab
+                  isWatchedTab && effectiveIsSelf && reviewFilter === 'unreviewed'
+                    ? 'Parabéns! Todas as obras assistidas correspondentes aos filtros ativos já possuem uma crítica registrada.'
+                    : isWatchedTab
                     ? 'Nenhum título corresponde aos filtros ou ao termo pesquisado.'
                     : 'Nenhum título favorito corresponde aos filtros ou à busca.'
                 }
@@ -933,7 +1248,11 @@ export default function UserProfilePage() {
               </h2>
               <p className="my-box-empty-desc">
                 {socialSubTab === 'followers'
-                  ? 'Este usuário ainda não é acompanhado por outros membros da comunidade.'
+                  ? effectiveIsSelf
+                    ? 'Outros membros da comunidade que seguirem seu perfil aparecerão aqui.'
+                    : 'Este usuário ainda não é acompanhado por outros membros da comunidade.'
+                  : effectiveIsSelf
+                  ? 'Você ainda não segue outros membros da rede.'
                   : 'Este usuário ainda não acompanha outros membros da rede.'}
               </p>
             </div>

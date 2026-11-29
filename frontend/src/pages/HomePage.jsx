@@ -309,11 +309,11 @@ export default function HomePage() {
             </div>
             <div className="hero-info">
               <div className="hero-kicker">
-                <span>
+                <span className="hero-kicker-group">
                   [ {heroMovie.release_date ? heroMovie.release_date.substring(0, 4) : '2026'} •{' '}
-                  {isAnime(heroMovie) ? 'ANIME' : heroMovie.media_type === 'tv' ? 'SÉRIE' : 'LONGA-METRAGEM'} • DESTAQUE
-                  DO PROJETOR ]
+                  {isAnime(heroMovie) ? 'ANIME' : heroMovie.media_type === 'tv' ? 'SÉRIE' : 'LONGA-METRAGEM'}
                 </span>
+                <span className="hero-kicker-group">• DESTAQUE DO PROJETOR ]</span>
               </div>
               <h1 className="hero-title">{heroMovie.title}</h1>
               <p className="hero-synopsis">

@@ -142,7 +142,7 @@ export default function EditProfilePage() {
 
     const reader = new FileReader();
     reader.onerror = () => {
-      showToast('Erro ao ler arquivo do computador.', true);
+      showToast('Erro ao ler o arquivo selecionado.', true);
     };
     reader.onload = (event) => {
       const img = new Image();
@@ -169,7 +169,7 @@ export default function EditProfilePage() {
           showToast('Foto selecionada e otimizada com sucesso!');
         } catch (err) {
           setAvatarUrl(event.target.result);
-          showToast('Foto carregada do computador!');
+          showToast('Foto carregada com sucesso!');
         }
       };
       img.src = event.target.result;
@@ -249,7 +249,7 @@ export default function EditProfilePage() {
       <header className="edit-profile-page-header">
         <h1 className="edit-profile-page-title">CONFIGURAÇÃO DO PERFIL</h1>
         <p className="edit-profile-page-subtitle">
-          Personalize sua identidade pública no Criticbox e selecione as quatro obras pilares que definem seu gosto cinematográfico.
+          Personalize seu perfil no Criticbox e escolha seus 4 filmes ou séries favoritos para destacar no topo.
         </p>
       </header>
 
@@ -266,7 +266,7 @@ export default function EditProfilePage() {
           <div
             className="edit-page-avatar-preview"
             onClick={() => fileInputRef.current?.click()}
-            title="Clique para escolher uma imagem do seu computador"
+            title="Clique para escolher uma foto"
             role="button"
             tabIndex={0}
           >
@@ -279,7 +279,7 @@ export default function EditProfilePage() {
 
           <div className="edit-page-avatar-controls">
             <p className="edit-page-avatar-hint">
-              Selecione uma imagem do seu computador (JPG, PNG ou WebP).
+              Escolha uma imagem do seu dispositivo (JPG, PNG ou WebP).
             </p>
 
             <div className="edit-page-avatar-actions">
@@ -296,7 +296,7 @@ export default function EditProfilePage() {
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload size={14} style={{ marginRight: '8px' }} />
-                {avatarUrl ? 'SUBSTITUIR FOTO DO COMPUTADOR' : 'SELECIONAR FOTO DO COMPUTADOR'}
+                {avatarUrl ? 'TROCAR FOTO' : 'ESCOLHER FOTO'}
               </button>
 
               {avatarUrl && (
@@ -315,18 +315,18 @@ export default function EditProfilePage() {
         </div>
       </section>
 
-      {/* 4. SEÇÃO 2: OS QUATRO PILARES DA CURADORIA */}
+      {/* 4. SEÇÃO 2: SEUS TOP 4 FILMES & SÉRIES */}
       <section className="edit-page-card">
         <div className="edit-page-card-header">
           <div className="edit-page-card-title">
             <span style={{ color: 'var(--accent)' }}>■</span>
-            <span>OS QUATRO PILARES DA CURADORIA ({pillars.length}/4)</span>
+            <span>SEUS TOP 4 FILMES & SÉRIES ({pillars.length}/4)</span>
           </div>
-          <span className="edit-page-card-desc">EXIBIÇÃO PRINCIPAL NO SEU DOSSIÊ PÚBLICO</span>
+          <span className="edit-page-card-desc">DESTAQUE NO TOPO DO SEU PERFIL</span>
         </div>
 
         <p style={{ fontFamily: 'Plus Jakarta Sans', fontSize: '0.84rem', color: 'var(--gray-400)', margin: '0 0 12px 0' }}>
-          Selecione as 4 obras mais representativas do seu acervo cinematográfico. Elas ocuparão os pilares com destaque no topo do seu perfil.
+          Escolha os 4 filmes ou séries que são os seus favoritos de verdade. Eles ficam em destaque no topo do seu perfil pra todo mundo ver.
         </p>
 
         {/* 4 SLOTS PRINCIPAIS */}
@@ -350,8 +350,8 @@ export default function EditProfilePage() {
                       type="button"
                       className="edit-page-slot-remove"
                       onClick={(e) => handleRemovePillar(idx, e)}
-                      title="Remover deste pilar"
-                      aria-label="Remover deste pilar"
+                      title="Remover do Top 4"
+                      aria-label="Remover do Top 4"
                     >
                       <X size={14} />
                     </button>
@@ -362,7 +362,7 @@ export default function EditProfilePage() {
                 ) : (
                   <div className="edit-page-slot-empty-content">
                     <span style={{ color: 'var(--accent)', fontSize: '1.2rem', fontWeight: 800 }}>+</span>
-                    <span className="edit-page-slot-empty-title">PILAR #{idx + 1}</span>
+                    <span className="edit-page-slot-empty-title">TOP #{idx + 1}</span>
                     <span style={{ fontSize: '0.65rem', color: 'var(--gray-500)', fontFamily: 'Space Grotesk' }}>
                       ESCOLHA ABAIXO
                     </span>
