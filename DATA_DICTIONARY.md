@@ -7,8 +7,6 @@ Cada microsserviço gerencia exclusivamente sua base, sem chaves estrangeiras cr
 - **ReviewService (`criticbox_reviews` / `reviews.db`):** tabelas `reviews`, `watched` e `favorites`.
 - **MovieService:** *stateless* em disco (mantém cache concorrente `TTLCache` em RAM e consulta métricas via gRPC no `ReviewService`).
 
-![Modelo relacional isolado por serviço](PROJETO/DIAGRAMAS/17_modelo_relacional_v2.png)
-
 ---
 
 ## Banco 1: `criticbox_users` (Propriedade do `UserService`)

@@ -8,7 +8,7 @@ A aplicação segue o padrão **Monorepo** e combina um **Frontend Web SPA (Reac
 
 ## Visão Geral da Arquitetura Distribuída
 
-![Diagrama de Arquitetura no GCP](PROJETO/DIAGRAMAS/18_arquitetura_gcp_sd.png)
+![Diagrama de Arquitetura no GCP](arquitetura_gcp.png)
 
 ```text
 +-------------------------------------------------------------------+
@@ -140,9 +140,7 @@ criticbox-sd/
 │   ├── nginx.conf.template             # Proxy reverso para o Gateway, GZip e fallback SPA
 │   ├── package.json                    # React 19, React Router 7, Vite 8, Oxlint
 │   └── src/                            # Páginas, contextos, clientes HTTP e componentes
-├── PROJETO/
-│   ├── DIAGRAMAS/                      # 18 diagramas técnicos e arquiteturais v2/GCP
-│   └── DOCS/                           # Documentação acadêmica e técnica (ESPECIFICAÇÕES, RELATORIO_TECNICO_SD, etc.)
+├── arquitetura_gcp.png                 # Diagrama de arquitetura distribuída no GCP
 ├── ARCHITECTURE.md                     # Documentação detalhada da arquitetura distribuída
 ├── DATA_DICTIONARY.md                  # Dicionário de dados completo (5 tabelas em 2 bancos)
 ├── DESIGN.md                           # Diretrizes visuais da interface

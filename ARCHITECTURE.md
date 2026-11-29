@@ -14,7 +14,7 @@ O Criticbox SD segue o padrão **API Gateway com Microsserviços Internos via gR
 4. **MovieService (`criticbox-movie-service`, gRPC :50051):** catálogo TMDb em tempo real com cache em RAM (`TTLCache`), pré-aquecimento assíncrono, classificação canônica de animes, recomendações e agregação inter-serviço via gRPC.
 5. **ReviewService (`criticbox-review-service`, gRPC :50052):** persistência transacional de críticas (obras e episódios), médias da comunidade e listas pessoais (`watched` e `favorites`).
 
-![Arquitetura distribuída no Google Cloud Platform](PROJETO/DIAGRAMAS/18_arquitetura_gcp_sd.png)
+![Arquitetura distribuída no Google Cloud Platform](arquitetura_gcp.png)
 
 ```text
 +-----------------------------------------------------------------------------------+
@@ -186,7 +186,7 @@ criticbox-sd/
 │   ├── nginx.conf.template             # Proxy reverso + GZip + SPA fallback
 │   ├── package.json
 │   └── src/                            # api/, components/, context/, pages/, styles/, utils/
-├── PROJETO/                            # DIAGRAMAS/ e DOCS/
+├── arquitetura_gcp.png                 # Diagrama de arquitetura distribuída no GCP
 ├── ARCHITECTURE.md
 ├── DATA_DICTIONARY.md
 ├── DESIGN.md
