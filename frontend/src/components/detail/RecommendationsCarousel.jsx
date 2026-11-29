@@ -1,13 +1,11 @@
 import React from 'react';
-import { Film, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Film } from 'lucide-react';
 import { getMediaTypeLabel } from '../../utils/media';
 import PosterQuickActions from '../PosterQuickActions';
 import './RecommendationsCarousel.css';
 
 export default function RecommendationsCarousel({
   recommendations = [],
-  recsCarouselRef,
-  scrollRecs,
   navigate,
 }) {
   if (!recommendations || recommendations.length === 0) {
@@ -23,28 +21,10 @@ export default function RecommendationsCarousel({
           </span>
           <h2 className="section-title">TÍTULOS RECOMENDADOS</h2>
         </div>
-        <div className="carousel-controls">
-          <button
-            type="button"
-            className="carousel-ctrl-btn"
-            onClick={() => scrollRecs('left')}
-            aria-label="Rolar para esquerda"
-          >
-            <ChevronLeft size={16} />
-          </button>
-          <button
-            type="button"
-            className="carousel-ctrl-btn"
-            onClick={() => scrollRecs('right')}
-            aria-label="Rolar para direita"
-          >
-            <ChevronRight size={16} />
-          </button>
-        </div>
       </div>
 
       <div className="movies-carousel-wrap">
-        <div className="movies-carousel" ref={recsCarouselRef}>
+        <div className="movies-carousel">
           {recommendations.map((rec, idx) => {
             const recId = rec.tmdb_id || rec.id;
             const mediaType = rec.media_type || 'movie';

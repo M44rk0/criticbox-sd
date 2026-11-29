@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -56,8 +56,6 @@ export default function MovieDetailPage() {
   const [selectedSeason, setSelectedSeason] = useState(1);
   const [seasonEpisodesMap, setSeasonEpisodesMap] = useState({});
   const [loadingSeason, setLoadingSeason] = useState(false);
-
-  const recsCarouselRef = useRef(null);
 
   const isValidMovieId = Boolean(id && /^\d+$/.test(String(id).trim()) && Number(id) > 0);
 
@@ -275,13 +273,6 @@ export default function MovieDetailPage() {
     addToMap(buyList, 'Compra');
     return Array.from(map.values());
   })();
-
-  const scrollRecs = (dir) => {
-    if (recsCarouselRef.current) {
-      const scrollAmt = dir === 'left' ? -520 : 520;
-      recsCarouselRef.current.scrollBy({ left: scrollAmt, behavior: 'smooth' });
-    }
-  };
 
   const castList = movie.cast || [];
   const visibleCast = showAllCast ? castList : castList.slice(0, INITIAL_CAST_COUNT);
@@ -599,8 +590,6 @@ export default function MovieDetailPage() {
       {/* SEÇÃO TÍTULOS RECOMENDADOS / SIMILARES */}
       <RecommendationsCarousel
         recommendations={movie.recommendations}
-        recsCarouselRef={recsCarouselRef}
-        scrollRecs={scrollRecs}
         navigate={navigate}
       />
 

@@ -12,6 +12,28 @@ export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
+  const cleanUsername = (username || '').replace(/^@+/, '').trim();
+  const myBoxTarget = isLoggedIn && cleanUsername
+    ? `/user/${encodeURIComponent(cleanUsername)}`
+    : '/minha-caixa';
+
+  const currentPath = location.pathname.toLowerCase();
+  const lowerUser = cleanUsername.toLowerCase();
+  const encodedUser = encodeURIComponent(cleanUsername).toLowerCase();
+  const isMyBoxActive =
+    currentPath === '/minha-caixa' ||
+    currentPath === '/minhacaixa' ||
+    currentPath === '/my-box' ||
+    currentPath === '/editar-perfil' ||
+    (isLoggedIn &&
+      Boolean(cleanUsername) &&
+      (currentPath === `/user/${encodedUser}` ||
+        currentPath === `/u/${encodedUser}` ||
+        currentPath === `/perfil/${encodedUser}` ||
+        currentPath === `/user/${lowerUser}` ||
+        currentPath === `/u/${lowerUser}` ||
+        currentPath === `/perfil/${lowerUser}`));
+
   // Fecha menus ao mudar de rota
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -56,8 +78,8 @@ export default function Navbar() {
             </li>
             <li>
               <Link
-                to="/minha-caixa"
-                className={`nav-link ${location.pathname === '/minha-caixa' ? 'active' : ''}`}
+                to={myBoxTarget}
+                className={`nav-link ${isMyBoxActive ? 'active' : ''}`}
               >
                 MINHA CAIXA
               </Link>
@@ -80,7 +102,7 @@ export default function Navbar() {
             />
           </div>
           {!isLoggedIn ? (
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', gap: '9px' }}>
               <button className="nav-btn nav-btn-ghost" onClick={() => openAuth('login')}>
                 <LogIn size={13} style={{ marginRight: '6px' }} />
                 ENTRAR
@@ -91,7 +113,7 @@ export default function Navbar() {
               </button>
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
               <button
                 type="button"
                 className="nav-user-avatar-btn"
@@ -202,7 +224,6 @@ export default function Navbar() {
           />
           <div className="nav-mobile-drawer" role="dialog" aria-modal="true" aria-label="Menu principal">
             <div className="nav-mobile-drawer-header">
-              <span className="nav-mobile-drawer-tag">NAVEGAÇÃO DO CATÁLOGO</span>
               <button
                 type="button"
                 className="nav-mobile-drawer-close"
@@ -225,8 +246,8 @@ export default function Navbar() {
               </li>
               <li>
                 <Link
-                  to="/minha-caixa"
-                  className={`nav-mobile-drawer-link ${location.pathname === '/minha-caixa' ? 'active' : ''}`}
+                  to={myBoxTarget}
+                  className={`nav-mobile-drawer-link ${isMyBoxActive ? 'active' : ''}`}
                 >
                   <span>MINHA CAIXA</span>
                   <span className="nav-mobile-drawer-arrow">→</span>
@@ -285,7 +306,7 @@ export default function Navbar() {
                     </div>
                     <div className="nav-mobile-user-info">
                       <span className="nav-mobile-user-label">LOGADO COMO</span>
-                      <span className="nav-mobile-user-name">@{username}</span>
+                      <span className="nav-mobile-user-name">{username}</span>
                     </div>
                   </div>
 

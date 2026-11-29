@@ -91,13 +91,18 @@
 .hero-kicker {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.72rem;
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.hero-kicker-group {
+  white-space: nowrap;
 }
 
 .hero-title {
@@ -322,19 +327,19 @@
 /* RECENT REVIEWS */
 .reviews-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   background: transparent;
   align-content: start;
 }
 
 .reviews-grid:has(.review-card:only-child) {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media (max-width: 860px) {
   .reviews-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -344,6 +349,8 @@
   display: flex;
   position: relative;
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
   transition: background 0.15s, border-color 0.15s;
 }
 
@@ -442,6 +449,16 @@
     margin: 0 auto;
   }
 
+  .hero-info {
+    align-items: center;
+    text-align: center;
+  }
+
+  .hero-kicker {
+    justify-content: center;
+    text-align: center;
+  }
+
   .hero-title {
     font-size: clamp(2rem, 8vw, 2.8rem);
   }
@@ -488,6 +505,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+}
+
+@media (max-width: 600px) {
+  .hero-kicker {
+    font-size: clamp(0.58rem, 2.5vw, 0.72rem);
+    letter-spacing: 0.04em;
+    gap: 4px 6px;
   }
 }
 

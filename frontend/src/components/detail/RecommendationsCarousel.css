@@ -3,36 +3,6 @@
    Criticbox SD - Component Stylesheet
    ========================================================================== */
 
-/* CONTROLES DE CARROSSEL */
-.carousel-controls {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.carousel-ctrl-btn {
-  width: 32px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-card);
-  border: 1px solid var(--gray-700);
-  color: var(--gray-400);
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.carousel-ctrl-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--bg-body);
-}
-
-.carousel-ctrl-btn:active {
-  transform: scale(0.95);
-}
-
 /* RECOMENDAÇÕES CARROSSEL */
 .recommendations-wrap {
   position: relative;
