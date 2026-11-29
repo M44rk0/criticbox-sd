@@ -6,6 +6,7 @@ import {
   toggleFavorite as apiToggleFavorite,
   getMediaStatus as apiGetMediaStatus,
 } from '../api/activity';
+import { formatReleaseDate, isUnreleased } from '../utils/date';
 
 const ActivityContext = createContext(null);
 
@@ -82,7 +83,7 @@ export function ActivityProvider({ children }) {
   );
 
   const toggleWatched = useCallback(
-    async ({ tmdbId, mediaType = 'movie', title = '', posterUrl = '' }) => {
+    async ({ tmdbId, mediaType = 'movie', title = '', posterUrl = '', releaseDate = '' }) => {
       if (!isLoggedIn) {
         showToast('Identifique-se para marcar filmes como assistidos.');
         openAuth('login');
@@ -90,6 +91,12 @@ export function ActivityProvider({ children }) {
       }
 
       const key = getKey(tmdbId, mediaType);
+      const cached = activityMap[key] || { is_watched: false, is_favorite: false, has_review: false, user_rating: 0 };
+      if (!cached.is_watched && isUnreleased(releaseDate)) {
+        showToast(`Este título ainda não estreou (estreia em ${formatReleaseDate(releaseDate)}).`, true);
+        return false;
+      }
+
       let blockedByReview = false;
       let nextWatchedVal = false;
       let originalWatched = false;
@@ -151,7 +158,7 @@ export function ActivityProvider({ children }) {
         return originalWatched;
       }
     },
-    [isLoggedIn, openAuth, showToast, getKey]
+    [isLoggedIn, openAuth, showToast, getKey, activityMap]
   );
 
   const toggleFavorite = useCallback(

@@ -311,15 +311,23 @@ export default function MovieDetailPage() {
               <button
                 type="button"
                 className={`movie-detail-act-btn ${isWatched ? 'active-watched' : ''}`}
+                disabled={unreleased && !isWatched}
                 onClick={() =>
                   toggleWatched({
                     tmdbId: id,
                     mediaType: mediaKeyType,
                     title: movie.title,
                     posterUrl: movie.poster_url,
+                    releaseDate: movie.release_date,
                   })
                 }
-                title={isWatched ? 'Assistido — Clique para alternar' : 'Marcar como assistido'}
+                title={
+                  unreleased && !isWatched
+                    ? `Disponível após a estreia em ${formatReleaseDate(movie.release_date)}`
+                    : isWatched
+                      ? 'Assistido — Clique para alternar'
+                      : 'Marcar como assistido'
+                }
               >
                 <Eye size={15} strokeWidth={isWatched ? 2.5 : 2} />
                 <span>ASSISTIDO</span>

@@ -1216,9 +1216,14 @@
   border-right: none;
 }
 
-.movie-detail-act-btn:hover {
+.movie-detail-act-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.04);
   color: var(--white);
+}
+
+.movie-detail-act-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .movie-detail-act-btn.active-watched {

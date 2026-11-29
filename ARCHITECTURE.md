@@ -1,289 +1,194 @@
-# Arquitetura Distribuída — Criticbox SD (Entrega 2)
+# Arquitetura Distribuída — Criticbox SD (Entrega Final)
 
-Este documento descreve detalhadamente a arquitetura do projeto **Criticbox SD**, explicando o papel de cada componente, a divisão em microsserviços, o funcionamento do gRPC, a atuação do API Gateway e como as informações trafegam entre as camadas.
+Este documento descreve a arquitetura final do **Criticbox SD**, detalhando os cinco contêineres da solução, a comunicação gRPC sobre HTTP/2, o padrão *Database per Service*, a estratégia de resiliência e a implantação gerenciada no **Google Cloud Platform (GCP)**.
 
 ---
 
-## 1. Visão Geral da Arquitetura
+## 1. Visão Geral da Arquitetura e Topologia
 
-O Criticbox foi estruturado segundo o padrão **API Gateway com Microsserviços Internos via gRPC**. 
+O Criticbox SD segue o padrão **API Gateway com Microsserviços Internos via gRPC**, empacotado em cinco contêineres principais e dois bancos relacionais isolados:
 
-Em vez de uma aplicação monolítica onde rotas HTTP acessam o banco diretamente, o sistema foi desacoplado em componentes especializados que conversam entre si:
+1. **Frontend (`criticbox-frontend`, React 19 + Nginx 1.27 :8080):** SPA estática servida via Nginx sem privilégios de root, com compressão GZip, cache imutável de assets e proxy reverso para o Gateway.
+2. **API Gateway (`criticbox-gateway`, FastAPI + Uvicorn :8000):** borda única HTTP/REST responsável por validação Pydantic, tokens JWT, sanitização de dados privados/erros, cache LRU de avatares, `/health` e orquestração gRPC.
+3. **UserService (`criticbox-user-service`, gRPC :50053):** identidades, autenticação PBKDF2-HMAC-SHA256, perfil, avatar, Top 4 (`four_pillars`) e grafo social (`follows`).
+4. **MovieService (`criticbox-movie-service`, gRPC :50051):** catálogo TMDb em tempo real com cache em RAM (`TTLCache`), pré-aquecimento assíncrono, classificação canônica de animes, recomendações e agregação inter-serviço via gRPC.
+5. **ReviewService (`criticbox-review-service`, gRPC :50052):** persistência transacional de críticas (obras e episódios), médias da comunidade e listas pessoais (`watched` e `favorites`).
 
-1. **Frontend (SPA React)**: Interface com o usuário no navegador.
-2. **API Gateway (FastAPI / REST)**: Ponto único de entrada para a web, responsável por segurança, validações e orquestração.
-3. **UserService (gRPC / :50053)**: Microsserviço dedicado a identidades, cadastro, validação de credenciais e hash seguro com PBKDF2-HMAC-SHA256.
-4. **MovieService (gRPC / :50051)**: Microsserviço focado no catálogo de títulos, integração com a API do TMDb, episódios, recomendações e agregação de notas da comunidade.
-5. **ReviewService (gRPC / :50052)**: Microsserviço focado na persistência de avaliações, moderação/spoilers, exclusão e cálculo agregado de notas.
+![Arquitetura distribuída no Google Cloud Platform](PROJETO/DIAGRAMAS/18_arquitetura_gcp_sd.png)
 
-### Diagrama da Topologia
-
-```
+```text
 +-----------------------------------------------------------------------------------+
 |                                CLIENTE / NAVEGADOR                                |
-|                              React SPA (Vite / JS)                                |
+|         React 19 SPA (Vite 8), estado otimista, trailer YouTube, Canvas 300x300   |
++-----------------------------------------+-----------------------------------------+
+                                          | HTTPS :443 (Cloud Run) / HTTP :5173 (Compose)
+                                          v
 +-----------------------------------------------------------------------------------+
-                                          |
-                                  HTTP / REST (JSON)
+|                    FRONTEND + PROXY REVERSO (Nginx 1.27 :8080)                    |
+|  - Serve /usr/share/nginx/html com GZip e cache longo em /assets/                 |
+|  - Proxy reverso para /auth, /movies, /reviews, /activity, /users, /health, /docs |
++-----------------------------------------+-----------------------------------------+
+                                          | HTTP / REST (JSON + JWT Bearer)
                                           v
 +-----------------------------------------------------------------------------------+
 |                        API GATEWAY (FastAPI / Porta 8000)                         |
-|  - Roteamento REST (/auth, /movies, /reviews)                                     |
-|  - Validação de entrada na borda com Schemas Pydantic                             |
-|  - Emissão e validação de tokens JWT (Bearer Auth)                                |
-|  - Tradução de exceções gRPC para códigos de status HTTP                          |
-|  - Pool de canais gRPC persistentes (GatewayGRPCManager)                          |
-|  - Rastreabilidade ponta a ponta com X-Request-ID                                 |
-+-----------------------------------------------------------------------------------+
-         |                                |                                |
-   gRPC / HTTP/2                    gRPC / HTTP/2                    gRPC / HTTP/2
-   (user.proto)                     (movie.proto)                    (review.proto)
-         |                                |                                |
-         v                                v                                v
-+--------------------+           +--------------------+           +--------------------+
-|    USER SERVICE    |           |   MOVIE SERVICE    |           |   REVIEW SERVICE   |
-|      (:50053)      |           |      (:50051)      |           |      (:50052)      |
-| - Cadastro usuários|           | - Busca filmes/TV  |           | - Criar reviews    |
-| - Login e auth     |           | - Trailers e elenco|           | - Listar reviews   |
-| - Hash PBKDF2/SHA  |           | - Guias temporadas |           | - Excluir reviews  |
-| - Busca por perfil |           | - Recomendações    |           | - Bloqueio spoilers|
-|                    |           | - Cache em memória |           | - Médias e ratings |
-|                    |           |                    |──gRPC:50052──►| - Batch movie stats|
-+--------------------+           +--------------------+           +--------------------+
-         |                                |                                |
-         |                                v                                |
-         |                      +--------------------+                     |
-         |                      |  API Externa TMDb  |                     |
-         |                      |     (Stateless)    |                     |
-         |                      +--------------------+                     |
-         v                                                                 v
+|  - Borda REST (/auth, /movies, /reviews, /activity, /users, /health)              |
+|  - Pydantic (int32), JWT HS256 (24h), GZipMiddleware, _AVATAR_CACHE LRU (2.048)   |
+|  - Sanitização de campos privados (_sanitize_public_review) e erros gRPC          |
+|  - RetryClientInterceptor (3x backoff+jitter) + TraceClientInterceptor            |
++------------------+------------------------------+---------------------------------+
+                   | gRPC / HTTP2 (TLS no GCP)    | gRPC / HTTP2 (TLS no GCP)
+        +----------+                              +---------------------+
+        | (user.proto :50053)                     (movie.proto :50051)  | (review.proto :50052)
+        v                                         v                     v
++--------------------+                   +--------------------+   +--------------------+
+|    USER SERVICE    |                   |   MOVIE SERVICE    |   |   REVIEW SERVICE   |
+|      (9 RPCs)      |                   |      (8 RPCs)      |   |     (12 RPCs)      |
+| - Register / Auth  |                   | - Busca / Trending |   | - Create/Delete    |
+| - PBKDF2 + Salt    |                   | - Animes / Séries  |   | - Checa Estreia    |
+| - Perfil & Top 4   |                   | - Recomendações    |   | - Spoiler / Privado|
+| - Follow / Amigos  |                   | - TTLCache 10 min  |-->| - Watched/Favorites|
+| - GetUsersAvatars  |                   | - Warm-up async    |gRPC - Batch MovieStats |
++---------+----------+                   +---------+----------+   +---------+----------+
+          |                                        |                        |
+          |                                        v HTTPS :443             |
+          |                              +--------------------+             |
+          |                              |  API Externa TMDb  |             |
+          |                              +--------------------+             |
+          v DB_UNIX_SOCKET / TCP                                            v DB_UNIX_SOCKET / TCP
 +--------------------+                                            +--------------------+
-| Banco de Usuários  |                                            | Banco de Avaliações|
-| (users.db/MySQL)   |                                            |(reviews.db/MySQL)  |
+|  criticbox_users   |                                            | criticbox_reviews  |
+|  (users, follows)  |                                            |(reviews, watched,  |
+| Cloud SQL / SQLite |                                            |    favorites)      |
 +--------------------+                                            +--------------------+
 ```
 
 ---
 
-## 2. O Papel do API Gateway
+## 2. Papel do Frontend (Nginx) e do API Gateway
 
-O **API Gateway** roda na porta `8000` e atua como a única "porta de entrada" que o frontend ou qualquer cliente externo enxerga. Seus papéis centrais são:
+### 2.1. Nginx como Servidor Estático e Proxy Reverso
+Em `frontend/Dockerfile` e `frontend/nginx.conf.template`, a aplicação React é compilada com Node 20 e copiada para `nginxinc/nginx-unprivileged:1.27-alpine` escutando em `:8080`:
+- Habilita compressão GZip para JS, CSS, JSON e SVG.
+- Configura cache imutável (`max-age=31536000`) para `/assets/`.
+- Atua como proxy reverso (`proxy_pass ${GATEWAY_URL}`, com `proxy_ssl_server_name on`, `proxy_connect_timeout 10s` e `proxy_read_timeout 60s`) para todas as rotas da API (`/auth`, `/movies`, `/reviews`, `/activity`, `/users`, `/docs`, `/openapi.json`, `/health`), mantendo fallback SPA em `/index.html`.
 
-1. **Desacoplamento do Cliente**: O navegador não precisa saber onde os microsserviços estão rodando, nem precisa suportar chamadas gRPC diretamente (o que exigiria proxies complexos como gRPC-Web). Ele consome uma API REST limpa em JSON.
-2. **Centralização da Autenticação**:
-   - Quando um usuário se cadastra ou faz login, o Gateway pede ao `UserService` para validar as credenciais.
-   - Se válidas, o próprio Gateway gera um token **JWT (JSON Web Token)** assinado com validade de 24 horas.
-   - Em rotas protegidas (como criar uma review), o Gateway valida o token no cabeçalho `Authorization: Bearer <token>` antes de delegar a requisição aos microsserviços.
-3. **Validação de Borda**:
-   - Usando modelos Pydantic, o Gateway barra requisições inválidas (ex: notas menores que 0.5 ou maiores que 5.0, comentários gigantes com mais de 1000 caracteres, ou campos em branco) antes de gastar recursos de rede com os microsserviços.
-4. **Tratamento de Falhas Distribuídas**:
-   - Se um microsserviço falhar ou estiver fora do ar, o Gateway captura o erro gRPC (`grpc.RpcError`) e devolve ao cliente uma resposta HTTP clara (ex: `503 Service Unavailable`), em vez de quebrar a conexão de forma inesperada.
-5. **Gerenciamento de Canais gRPC**:
-   - O Gateway mantém canais HTTP/2 persistentes abertos com os três microsserviços através da classe `GatewayGRPCManager`. Isso evita o custo de abrir uma conexão TCP a cada requisição (handshake reutilizado).
-
----
-
-## 3. O que é o gRPC e Por Que Ele Foi Usado?
-
-O **gRPC** (*Google Remote Procedure Call*) é um framework de comunicação entre sistemas distribuídos de alta performance. Ele se baseia em duas tecnologias principais:
-
-1. **Protocol Buffers (Protobuf)**:
-   - Em vez de trafegar texto puro em JSON (que é pesado e exige serialização de strings), o gRPC serializa os dados em **formato binário compacto**.
-   - Os contratos são definidos em arquivos `.proto` (`user.proto`, `movie.proto` e `review.proto`), garantindo que tanto o cliente quanto o servidor concordem exatamente com os tipos de dados e nomes dos campos.
-2. **HTTP/2 como Protocolo de Transporte**:
-   - Permite **multiplexação**: múltiplas requisições e respostas podem trafegar simultaneamente pela mesma conexão TCP sem que uma bloqueie a outra.
-   - Suporta cabeçalhos comprimidos e comunicação orientada a streaming, reduzindo significativamente a latência interna.
-
-No Criticbox SD, toda a comunicação interna no cluster de backend ocorre via gRPC:
-- Gateway ➔ UserService (Porta 50053)
-- Gateway ➔ MovieService (Porta 50051)
-- Gateway ➔ ReviewService (Porta 50052)
-- MovieService ➔ ReviewService (comunicação inter-serviços)
+### 2.2. API Gateway Centralizador (FastAPI)
+Implementado em `backend/gateway/`, é o único serviço HTTP acessado externamente pela aplicação:
+- **Autenticação JWT (`gateway/auth.py`):** emite e valida tokens assinados com HS256 (validade padrão de 24 horas) via cabeçalho `Authorization: Bearer <token>`.
+- **Validação de Borda (`gateway/schemas/`):** schemas Pydantic validam escala de notas (`0.5` a `5.0`), tamanho de comentários (até `1.000` chars), campos privados (`custom_rating` de `0` a `9999`) e limites `int32` (`1` a `2.147.483.647`) compatíveis com Protocol Buffers.
+- **Privacidade e Sanitização:** o Gateway zera `custom_rating`, `watched_with` e `viewing_venue` em qualquer listagem pública (`_sanitize_public_review`), expondo esses campos apenas ao autor autenticado em `GET /reviews/me`.
+- **Desempenho na Borda:** usa `GZipMiddleware` (respostas >= 1.000 bytes), mantém `_AVATAR_CACHE` LRU em memória (2.048 entradas, TTL de 120 segundos, preenchido via `GetUsersAvatars` em lote) e expõe `/health`.
+- **Gerenciamento de Canais (`gateway/grpc_clients.py`):** `GatewayGRPCManager` mantém canais gRPC persistentes com HTTP/2 keepalive, propagação automática de `X-Request-ID` e retentativas via `RetryClientInterceptor`.
 
 ---
 
-## 4. Os Microsserviços Internos
+## 3. Contratos gRPC e Protocol Buffers (29 RPCs)
 
-### 4.1. UserService (Porta 50053)
-Implementado em `backend/services/user_service/`, este microsserviço é o guardião das identidades do sistema:
-- **Autenticação Segura**: Armazena senhas com hash criptográfico usando `PBKDF2-HMAC-SHA256` (100.000 iterações com salt de 16 bytes). A senha pura nunca é gravada no banco de dados.
-- **Cadastro e Login**: Provê os RPCs `RegisterUser` e `AuthenticateUser`.
-- **Separação de Responsabilidade (SRP)**: Isola regras de identidade e credenciais fora do escopo de reviews e mídias.
+A comunicação interna entre Gateway e microsserviços (e entre `MovieService` e `ReviewService`) usa gRPC binário sobre HTTP/2. No Google Cloud Run, os três serviços backend sobem com `--use-http2`, e o Gateway detecta automaticamente hosts `https://` ou `GRPC_USE_TLS=true` em `common/grpc_resilience.py` para usar `grpc.secure_channel`:
 
-### 4.2. MovieService (Porta 50051)
-Implementado em `backend/services/movie_service/`, este microsserviço gerencia todo o universo de catálogo de filmes e séries:
-- **Integração com TMDb**: Realiza buscas, obtém detalhes, elenco, trailers do YouTube e plataformas de streaming (Netflix, Prime Video, etc.).
-- **Paralelismo Concorrente**: Ao buscar detalhes de uma série de TV, usa um `ThreadPoolExecutor` para carregar em paralelo os episódios de múltiplas temporadas.
-- **Cache Thread-Safe com TTL**: Armazena em memória os resultados de consultas frequentes por 10 minutos. Se o cache atingir o limite (`MAX_CACHE_SIZE = 1000`), remove automaticamente chaves expiradas ou os 20% mais antigos.
-- **Motor de Recomendação Inteligente**: Analisa as reviews positivas de um usuário (nota >= 3.0), calcula a afinidade com gêneros de filmes e recomenda títulos semelhantes. Se o usuário for anônimo ou novo, entrega os títulos mais aclamados.
-- **Cliente gRPC Inter-Serviço**: Para mostrar a nota média e o número de reviews do Criticbox junto com os dados do filme, o `MovieService` faz uma chamada gRPC direta ao `ReviewService` (`GetMovieStats` ou `GetBatchMovieStats`).
-
-### 4.3. ReviewService (Porta 50052)
-Implementado em `backend/services/review_service/`, este microsserviço é focado exclusivamente na experiência da comunidade e avaliações:
-- **Controle de Avaliações**:
-  - Permite avaliar tanto um título completo (filme ou série) quanto episódios individuais (definindo temporada e número do episódio).
-  - Regra de Negócio: Bloqueia avaliações de títulos que ainda não estrearam oficialmente nos cinemas ou na TV.
-  - Suporte a marcação de spoilers (comentários com spoilers são sinalizados para o front ocultar por padrão).
-- **Exclusão com Controle de Autoria (`DeleteReview`)**:
-  - Permite a remoção de avaliações pelo próprio autor (usado na tela "Minha Caixa"), garantindo que um usuário não possa deletar reviews de terceiros.
-- **Cálculo de Estatísticas em Batch**: Oferece o RPC `GetBatchMovieStats`, permitindo que uma lista de IDs de filmes receba suas médias e contagens em uma única chamada agregada, evitando consultas repetidas ao banco.
+- **`user.proto` (`UserService`, porta `50053`, 9 RPCs):** `RegisterUser`, `AuthenticateUser`, `SearchUsers`, `FollowUser`, `UnfollowUser`, `GetUserProfile`, `GetUserFollows`, `UpdateUserProfile`, `GetUsersAvatars`.
+- **`review.proto` (`ReviewService`, porta `50052`, 12 RPCs):** `CreateReview`, `GetMovieStats`, `GetBatchMovieStats`, `GetAllReviews`, `GetReviewsByMovie`, `GetReviewsByUser`, `DeleteReview`, `ToggleWatched`, `ToggleFavorite`, `GetUserWatched`, `GetUserFavorites`, `GetMediaStatus`.
+- **`movie.proto` (`MovieService`, porta `50051`, 8 RPCs):** `SearchMovies`, `GetTrendingMovies`, `GetTrendingTV`, `GetMovieDetails`, `GetNowPlayingMovies`, `GetRecommendations`, `GetSeasonEpisodes`, `GetAllEpisodes`.
 
 ---
 
-## 5. Fluxos de Funcionamento Passo a Passo
+## 4. Microsserviços Internos
 
-### Fluxo A: Cadastro e Login do Usuário
-1. O usuário preenche nome e senha no formulário do frontend e clica em Entrar.
-2. O navegador dispara um `POST /auth/login` em JSON para o Gateway.
-3. O Gateway valida o formato dos dados com o schema `UserLoginRequest`.
-4. O Gateway invoca o RPC `AuthenticateUser` no `UserService` (:50053) via gRPC.
-5. O `UserService` consulta o hash no banco de dados e verifica a senha com `PBKDF2-HMAC-SHA256` via `hmac.compare_digest()`.
-6. Se a senha for correta, o `UserService` devolve sucesso e o ID do usuário ao Gateway.
-7. O Gateway gera um token JWT contendo `user_id` e `username`, devolvendo-o ao navegador em formato JSON com código HTTP 200.
-8. O frontend armazena o token no `localStorage` e passa a enviá-lo nas próximas requisições.
+### 4.1. UserService (`backend/services/user_service/`)
+- **Credenciais:** salva senhas apenas como hash `PBKDF2-HMAC-SHA256` (100.000 iterações + salt aleatório de 16 bytes) e valida login em tempo constante com `hmac.compare_digest`.
+- **Perfil e Grafo Social:** gerencia `avatar_url`, `four_pillars` (Top 4 Filmes & Séries em JSON), operações de seguir/deixar de seguir, listas de seguidores/seguindo, detecção de amizade mútua (`is_mutual`) e busca em lote de avatares (`GetUsersAvatars`).
 
-### Fluxo B: Abertura da Página de um Filme (Agregação Distribuída)
-1. O usuário clica em um filme no frontend, que chama `GET /movies/550` no Gateway.
-2. O Gateway repassa o pedido ao `MovieService` via RPC `GetMovieDetails`.
-3. O `MovieService` executa duas ações em paralelo com threads:
-   - Consulta o TMDb (ou o cache em memória) para obter sinopse, elenco, trailer e provedores.
-   - Faz uma chamada gRPC inter-serviço ao `ReviewService` (`GetMovieStats`) para descobrir a nota média do Criticbox e o total de reviews já feitas pela comunidade.
-4. O `MovieService` consolida todos esses dados em uma mensagem Protobuf única e responde ao Gateway.
-5. O Gateway converte a mensagem para JSON e entrega a resposta completa ao navegador.
+### 4.2. MovieService (`backend/services/movie_service/` e `backend/services/tmdb/`)
+- **Catálogo e Classificação Canônica:** consome a API do TMDb (`tmdbsimple`), classifica obras japonesas de animação (gênero `16` + idioma `ja` ou país `JP`) como `anime`, extrai provedores de exibição BR, trailer do YouTube e guia de episódios.
+- **Concorrência e Cache:** utiliza `ThreadPoolExecutor(max_workers=8)` na montagem de detalhes e `TTLCache` thread-safe em RAM (1.000 entradas, TTL de 600s, expurgo de expirados e dos 20% mais antigos), com pré-aquecimento assíncrono no startup (`warm_initial_catalog`).
+- **Recomendações e Integração Inter-Serviço:** consulta avaliações do usuário (`>= 3.0` estrelas, até 8 sementes) e médias da comunidade no `ReviewService` com `timeout=1.5s` e `max_attempts=2`, assumindo fallback (`0.0`, `0`) se o `ReviewService` estiver indisponível.
 
-### Fluxo C: Envio de uma Avaliação (Review)
-1. O usuário autenticado digita um comentário, escolhe uma nota (ex: 4.5 estrelas) e clica em Publicar.
-2. O frontend envia `POST /reviews` com o cabeçalho `Authorization: Bearer <token>`.
-3. O Gateway valida o token JWT (garantindo que o usuário é quem diz ser e que a sessão não expirou).
-4. O Gateway valida o corpo da requisição (ex: garante que a nota está entre 0.5 e 5.0 e que o `tmdb_id` é um inteiro positivo).
-5. **Enriquecimento Canônico de Borda**: O Gateway consulta previamente o `MovieService` via gRPC stubs (`get_movie_details`) para extrair título oficial e URL do poster canônica do TMDb, impedindo injeção de dados forjados pelo cliente.
-6. O Gateway chama o RPC `CreateReview` no `ReviewService` via gRPC com os dados enriquecidos.
-7. O `ReviewService` verifica com o TMDb se o título já estreou. Se a data for futura, rejeita a review.
-8. O `ReviewService` grava a review no banco de dados vinculada ao `user_id` (UUID imutável) e `username` do autor, com título e poster inclusos de forma atômica (eliminando consultas N+1 posteriores).
-9. O `ReviewService` responde sucesso com o novo ID da review criada, e o Gateway retorna HTTP 201 Created ao navegador.
-
-### Fluxo D: Exclusão de Avaliação (Tela 'Minha Caixa')
-1. O usuário visualiza suas avaliações na tela "Minha Caixa" (`MyBoxPage`) e clica em Excluir em uma de suas críticas.
-2. O frontend despacha `DELETE /reviews/{review_id}` para o Gateway com o cabeçalho `Authorization: Bearer <token>`.
-3. O Gateway autentica o token JWT, identifica o `user_id` da sessão ativa e invoca o RPC `DeleteReview` no `ReviewService` via gRPC.
-4. O `ReviewService` valida se a avaliação pertence ao usuário solicitante no banco `reviews.db`.
-5. Comprovada a autoria, a linha correspondente é deletada atomicamente e o serviço retorna confirmação.
-6. O Gateway retorna HTTP 200 OK ao navegador, que atualiza a contagem e a lista em tela.
+### 4.3. ReviewService (`backend/services/review_service/`)
+- **Avaliações e Regras Críticas:** valida unicidade por usuário/obra/episódio, escala `0.5` a `5.0`, limite de 1.000 caracteres e data de estreia oficial no TMDb (bloqueia lançamentos futuros).
+- **Consistência Transacional:** criar uma crítica marca automaticamente a obra na lista `watched` na mesma transação; remover da lista `watched` é bloqueado enquanto houver crítica vinculada; excluir uma crítica valida autoria estrita e preserva o registro em `watched`.
+- **Listas e Métricas Agregadas:** gerencia alternância e listagem de `watched` e `favorites`, além de `GetMovieStats` e `GetBatchMovieStats`.
 
 ---
 
-## 6. Camada de Persistência: Padrão Database per Service (Bancos Isolados)
+## 5. Fluxos de Funcionamento
 
-### 6.1. Isolamento Físico e Lógico por Microsserviço
-O Criticbox adota estritamente o padrão arquitetural **Database per Service (Banco por Microsserviço)**. Nenhum microsserviço acessa direta ou indiretamente as tabelas de outro serviço:
+### Fluxo A: Cadastro, Login e Sessão
+1. O cliente envia `POST /auth/login` ou `POST /auth/register` ao Gateway.
+2. O Gateway valida o payload Pydantic e chama `UserService.AuthenticateUser` ou `RegisterUser` via gRPC.
+3. Validada a senha com PBKDF2, o Gateway assina o token JWT HS256 (24h) e retorna ao navegador; em recarregamentos, `GET /auth/me` valida o token ativo.
 
-1. **UserService (`users.db` / `criticbox_users`)**:
-   - Persistência exclusiva em `backend/services/user_service/storage/`.
-   - Gerencia a entidade declarativa `User` (subclasse de `UserBase`).
-   - Armazena `id` (UUID), `username` único indexado, `password_hash` (PBKDF2/SHA256) e data de criação.
-   - Sua inicialização (`init_db`) cria estritamente a tabela `users`, sem qualquer conhecimento sobre avaliações.
+### Fluxo B: Detalhes da Obra e Agregação Distribuída
+1. `GET /movies/{tmdb_id}` dispara `MovieService.GetMovieDetails`.
+2. O `MovieService` lê o `TTLCache` (ou consulta o TMDb), extrai elenco, provedores BR, trailer e recomendações, e solicita a média da comunidade em `ReviewService.GetMovieStats` via gRPC.
+3. Em paralelo, o frontend consulta críticas em `GET /reviews/movie/{tmdb_id}` (sanitizadas e enriquecidas com avatares em lote no Gateway) e status pessoal em `GET /activity/status/{tmdb_id}`.
 
-2. **ReviewService (`reviews.db` / `criticbox_reviews`)**:
-   - Persistência exclusiva em `backend/services/review_service/storage/`.
-   - Gerencia a entidade declarativa `Review` (subclasse de `ReviewBase`).
-   - Mapeia `id`, `tmdb_id`, `user_id`, `username`, `rating`, `comment`, spoilers, temporadas e metadados.
-   - Sua inicialização (`init_db`) cria estritamente a tabela `reviews`, sem qualquer conhecimento sobre credenciais de usuários.
+### Fluxo C: Publicação e Exclusão de Avaliações
+1. `POST /reviews` valida JWT e schema Pydantic na borda.
+2. O Gateway consulta `MovieService.GetMovieDetails` (`resolve_canonical_media_metadata`) para gravar título, pôster e `media_type` oficiais, usando fallback seguro se o serviço estiver offline.
+3. O `ReviewService` checa estreia no TMDb, valida unicidade e persiste `reviews` + `watched` na mesma transação.
+4. Na exclusão (`DELETE /reviews/{review_id}`), o `ReviewService` confirma que o `user_id` do JWT corresponde ao autor (caso contrário retorna `PERMISSION_DENIED` -> HTTP `403`).
 
-3. **MovieService (Stateless com Cache em Memória)**:
-   - Atua de forma stateless em relação ao armazenamento relacional.
-   - Agrega dados dinamicamente do TMDb e consome métricas de reviews exclusivamente através de chamadas **gRPC inter-serviço** (`GetMovieStats` e `GetBatchMovieStats`) ao `ReviewService`.
-
-### 6.2. Suporte Híbrido (SQLite e Cloud SQL / MySQL)
-- **SQLite (Desenvolvimento Local & Testes)**: Arquivos `.db` dedicados em `data/` (`data/users.db` e `data/reviews.db`), configurados com modo **WAL (Write-Ahead Logging)**, `PRAGMA synchronous = NORMAL` e timeout para leituras e escritas concorrentes.
-- **Cloud SQL / MySQL (Produção GCP)**: Se variáveis de conexão MySQL forem fornecidas, cada serviço conecta em sua respectiva base (`USER_DB_NAME` e `REVIEW_DB_NAME`) com pool de conexões reciclado e `pool_pre_ping`.
-- **Sessões Transacionais (`get_session`)**: Context manager thread-safe que executa operações atômicas com `commit()` e `rollback()` preventivo.
-
-### 6.2. Estratégia de Desnormalização e Otimização de Consultas
-Para garantir alta performance e tempo de resposta previsível na listagem de avaliações, o Criticbox adota uma estratégia de desnormalização controlada no momento da escrita:
-- **Persistência Atômica de Metadados**: Ao criar uma avaliação, os atributos essenciais da obra (`movie_title` e `poster_url`) são gravados diretamente no registro da review no banco de dados.
-- **Consultas em Etapa Única (Single-query Reads)**: Ao listar reviews (`GetAllReviews`, `GetReviewsByMovie`, `GetReviewsByUser`), os dados consolidados vêm imediatamente do banco de dados relacional em uma única consulta SQL, sem gerar requisições de rede adicionais durante a leitura.
-- **Isolamento de Dependências Externas**: As consultas da comunidade são completamente desacopladas da disponibilidade e de eventuais limites de requisições (rate limits) da API externa do TMDb.
-
-### 6.3. Pré-aquecimento de Cache Concorrente
-Ao iniciar o ecossistema com `poetry run start` (`run_all.py`):
-1. O `UserService`, `ReviewService` e o `MovieService` sobem suas portas gRPC (`50053`, `50052` e `50051`).
-2. Uma thread em background (`_warm_cache`) dispara imediatamente para buscar e armazenar em memória os títulos populares da semana e filmes em cartaz.
-3. O API Gateway (`FastAPI`) inicia na porta `8000`.
-4. Quando o primeiro usuário abre a página inicial, as informações já estão na memória RAM, garantindo carregamento instantâneo.
+### Fluxo D: Rede Social e Perfil Unificado ("Minha Caixa")
+1. Seguir/deixar de seguir (`POST`/`DELETE /users/{target_id}/follow`) grava ou remove linhas em `follows` no `criticbox_users`.
+2. A edição de perfil (`PUT /users/profile`) atualiza avatar comprimido e `four_pillars` no `UserService` e invalida o cache de avatar no Gateway.
 
 ---
 
-## 7. Mapeamento de Falhas e Observabilidade
+## 6. Persistência: Database per Service, Cloud SQL e SQLite WAL
 
-### 7.1. Mapeamento de Exceções (gRPC ➔ HTTP)
-Para que o frontend receba códigos HTTP padronizados da web em vez de erros internos de socket, o arquivo `backend/gateway/exception_handlers.py` faz a tradução:
+O projeto isola totalmente os dados de identidade dos dados de atividade/críticas em `backend/common/db_utils.py`:
 
-| Código gRPC / Exceção | Código HTTP Devolvido | Cenário |
-| :--- | :---: | :--- |
-| `NOT_FOUND` | **404 Not Found** | Filme, série ou usuário não localizado. |
-| `INVALID_ARGUMENT` | **400 Bad Request** | Dados enviados de forma incorreta ou nota fora do intervalo. |
-| `ALREADY_EXISTS` | **409 Conflict** | Usuário duplicado ou review repetida para a mesma obra/episódio. |
-| `UNAUTHENTICATED` | **401 Unauthorized** | Token JWT ausente, inválido ou expirado. |
-| `PERMISSION_DENIED` | **403 Forbidden** | Operação restrita a outro usuário (ex: exclusão de review de terceiro). |
-| `UNAVAILABLE` | **503 Service Unavailable** | Microsserviço gRPC correspondente indisponível. |
-| `DEADLINE_EXCEEDED` | **504 Gateway Timeout** | Tempo limite esgotado aguardando o microsserviço. |
-| `INTERNAL` | **503 Service Unavailable** | Erro interno tratado com fallback seguro. |
-| `ValueError` (Borda) | **400 Bad Request** | Parâmetro inválido ou fora dos limites int32 (`tmdb_id`). |
-
-### 7.2. Telemetria e Rastreabilidade Distribuída (Correlation ID)
-O Criticbox implementa rastreabilidade ponta a ponta com `common/telemetry.py`:
-1. **Middleware HTTP no Gateway**: Cada requisição externa recebe ou gera um identificador único `X-Request-ID` (UUID v4) retornado no cabeçalho de resposta.
-2. **ContextVar Assíncrono**: O correlation ID é isolado por contexto de execução assíncrona.
-3. **TraceClientInterceptor**: Interceptor de cliente gRPC que injeta automaticamente o metadado `x-request-id` nos stubs de chamada aos microsserviços.
-4. **Decorator `@traced_rpc`**: Nos microsserviços (`UserService`, `MovieService`, `ReviewService`), extrai o `x-request-id` dos metadados de contexto gRPC e formata as saídas de log estruturadas, permitindo rastrear o ciclo de vida completo de cada requisição através dos limites do cluster.
+- **`criticbox_users` (`UserService`):** tabelas `users` (`id`, `username`, `password_hash`, `created_at`, `avatar_url`, `four_pillars`) e `follows` (`id`, `follower_id`, `following_id`, `created_at`, `uq_user_follows`).
+- **`criticbox_reviews` (`ReviewService`):** tabelas `reviews`, `watched` (`uq_user_watched_media`) e `favorites` (`uq_user_favorite_media`).
+- **Cloud SQL (MySQL 8.0):** na nuvem, os dois serviços conectam via `DB_UNIX_SOCKET` (`/cloudsql/...`), driver `pymysql`, charset `utf8mb4` e pool enxuto serverless (`pool_size=3`, `max_overflow=2`, `pool_pre_ping=True`, `pool_recycle=1800`, `connect_timeout=3`). No Docker Compose local, o script `docker/mysql-init.sql` cria os dois schemas automaticamente.
+- **SQLite WAL (Desenvolvimento e CI):** sem `DB_HOST`/`DB_UNIX_SOCKET`, o `db_utils.py` usa `data/users.db` e `data/reviews.db` com `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL` e `busy_timeout = 5000`.
+- **Inicialização Preguiçosa:** `try_init_service_db` evita queda no boot caso o banco oscile no cold start; `LazySchemaInitializer` (com `RLock`) cria as tabelas sob demanda na primeira operação real.
 
 ---
 
-## 8. Estrutura de Diretórios do Projeto (Monorepo)
+## 7. Resiliência, Observabilidade e CI/CD
 
-O projeto é estruturado em duas aplicações complementares e desacopladas (`backend` e `frontend`):
+### 7.1. Tolerância a Falhas e Mapeamento gRPC para HTTP
+- **Retentativas gRPC (`common/grpc_resilience.py`):** `RetryClientInterceptor` reexecuta chamadas unárias quando recebe `UNAVAILABLE` ou `DEADLINE_EXCEEDED`, com até 3 tentativas (`GRPC_RETRY_MAX_ATTEMPTS`), backoff exponencial (`0,2s` inicial até `1,5s`) e jitter aleatório.
+- **Canais Seguros e Keepalive:** `create_grpc_channel` configura keepalive HTTP/2 (`30s` intervalo, `10s` timeout, payload `16 MB`) e `grpc.secure_channel` automático quando em HTTPS/Cloud Run.
+- **Desligamento Gracioso:** `serve_grpc` captura `SIGTERM` e `SIGINT` chamando `server.stop(grace=5)`.
+- **Sanitização na Borda (`gateway/exception_handlers.py`):** traduz exceções gRPC (`NOT_FOUND` -> `404`, `INVALID_ARGUMENT` -> `400`, `ALREADY_EXISTS` -> `409`, `UNAUTHENTICATED` -> `401`, `PERMISSION_DENIED` -> `403`, `UNAVAILABLE` -> `503`, `DEADLINE_EXCEEDED` -> `504`) e bloqueia vazamento de stack traces ou erros de banco/socket em `_sanitize_grpc_detail`.
+
+### 7.2. Telemetria Distribuída e Cloud Logging
+Em `backend/common/telemetry.py`, o `trace_middleware` gera ou propaga `X-Request-ID` (8 caracteres hexadecimais) via `ContextVar`, o `TraceClientInterceptor` injeta esse ID nos metadados gRPC e o decorator `@traced_rpc` registra início, conclusão, falhas e latência em milissegundos em cada microsserviço, permitindo correlacionar toda a cadeia de chamadas diretamente no **Cloud Logging**.
+
+### 7.3. Pipeline CI/CD (`cloudbuild.yaml`)
+1. **Testes e Qualidade:** executa `pytest` no backend e `npm ci`, `npm run lint` (`oxlint`) e `npm run build` no frontend em paralelo.
+2. **Build de Imagens:** constrói as 5 imagens `linux/amd64` usando os 5 Dockerfiles dedicados.
+3. **Artifact Registry:** envia as imagens versionadas (`$SHORT_SHA` e `latest`) para `us-central1-docker.pkg.dev/<PROJECT_ID>/criticbox`.
+4. **Cloud Run Deploy:** publica os 5 serviços na região `us-central1` (ativando `--use-http2` nos três serviços gRPC).
+
+---
+
+## 8. Estrutura de Diretórios (Monorepo)
 
 ```text
 criticbox-sd/
-├── backend/                    # Projeto Python isolado (gRPC + Gateway)
-│   ├── common/                 # Utilitários compartilhados e observabilidade
-│   │   └── telemetry.py        # Rastreabilidade ponta a ponta e correlation ID
-│   ├── gateway/                # API Gateway (REST HTTP / FastAPI)
-│   │   ├── auth.py             # Emissão e validação de tokens JWT (Bearer)
-│   │   ├── exception_handlers.py # Mapeamento gRPC RpcError / ValueError -> HTTP status
-│   │   ├── grpc_clients.py     # Pool de stubs e canais gRPC persistentes
-│   │   ├── main.py             # Instância FastAPI, middleware e lifecycle
-│   │   ├── routers/            # Sub-rotas REST da API (/auth, /movies, /reviews)
-│   │   └── schemas/            # Schemas Pydantic tipados e modularizados
-│   ├── services/               # Microsserviços Internos gRPC (Pacotes Autônomos)
-│   │   ├── user_service/       # Microsserviço de Identidade & Autenticação (:50053)
-│   │   │   ├── servicer.py     # Implementação gRPC (UserService)
-│   │   │   └── storage/        # Banco Exclusivo (users.db / criticbox_users)
-│   │   ├── review_service/     # Microsserviço de Avaliações (:50052)
-│   │   │   ├── servicer.py     # Implementação gRPC (ReviewService - Create/Delete)
-│   │   │   └── storage/        # Banco Exclusivo (reviews.db / criticbox_reviews)
-│   │   ├── movie_service/      # Microsserviço de Catálogo & TMDb (:50051 / Stateless)
-│   │   │   └── servicer.py     # Implementação gRPC (MovieService)
-│   │   └── tmdb/               # Módulo TMDb, cache TTL e recomendações
-│   ├── proto/                  # Contratos de interface Protocol Buffers
-│   │   ├── user.proto
-│   │   ├── movie.proto
-│   │   └── review.proto
-│   ├── generated/              # Código gerado pelo protoc para Python
-│   ├── tests/                  # Suíte de 141 testes automatizados com pytest
-│   ├── scripts/                # Scripts utilitários (compilação de protobufs)
-│   ├── pyproject.toml          # Dependências e scripts do Poetry
-│   ├── poetry.lock             # Lockfile de dependências Python
-│   └── run_all.py              # Orquestrador local de inicialização concorrente
-│
-├── frontend/                   # Interface Web SPA (React + Vite)
-│   ├── src/                    # Páginas (Home, Detalhes, Minha Caixa, 404), componentes e design
-│   ├── package.json            # Dependências e scripts do frontend
-│   └── vite.config.js          # Configuração de build e proxies locais
-│
-├── ARCHITECTURE.md             # Documento de arquitetura de sistemas distribuídos
-├── DATA_DICTIONARY.md          # Dicionário de dados relacional (Database per Service)
-├── DESIGN.md                   # Diretrizes e tokens visuais da aplicação
-└── README.md                   # Apresentação geral do projeto
+├── cloudbuild.yaml                     # CI/CD no Google Cloud Build -> Artifact Registry -> Cloud Run
+├── docker-compose.yml                  # Stack local completa (MySQL 8.0, 3 gRPC, Gateway, Frontend Nginx)
+├── docker/mysql-init.sql               # Criação dos schemas criticbox_users e criticbox_reviews
+├── backend/
+│   ├── common/                         # db_utils.py, grpc_resilience.py, telemetry.py
+│   ├── gateway/                        # Dockerfile, auth.py, exception_handlers.py, grpc_clients.py, main.py, routers/, schemas/
+│   ├── services/                       # user_service/, review_service/, movie_service/ (Dockerfiles + storage/) e tmdb/
+│   ├── proto/                          # movie.proto, review.proto, user.proto
+│   ├── generated/                      # Stubs Python compilados
+│   ├── tests/                          # 12 módulos com 167 testes pytest
+│   └── pyproject.toml
+├── frontend/
+│   ├── Dockerfile                      # Multi-stage Node 20 -> Nginx 1.27 unprivileged
+│   ├── nginx.conf.template             # Proxy reverso + GZip + SPA fallback
+│   ├── package.json
+│   └── src/                            # api/, components/, context/, pages/, styles/, utils/
+├── PROJETO/                            # DIAGRAMAS/ e DOCS/
+├── ARCHITECTURE.md
+├── DATA_DICTIONARY.md
+├── DESIGN.md
+└── README.md
 ```
-

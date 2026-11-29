@@ -93,6 +93,7 @@ export default function MovieCarouselSection({
                       mediaType={mediaType}
                       title={m.title}
                       posterUrl={m.poster_url}
+                      releaseDate={m.release_date}
                     />
                   </div>
                   <div className="movie-card-info">

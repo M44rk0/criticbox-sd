@@ -8,6 +8,7 @@ if BASE_DIR not in sys.path:
 
 import time
 from concurrent import futures
+from unittest.mock import patch
 
 import grpc
 from fastapi.testclient import TestClient
@@ -317,6 +318,42 @@ class TestActivityAPI(unittest.TestCase):
         res_list = self.client.get("/activity/favorites", headers=self.headers)
         self.assertEqual(res_list.status_code, 200)
         self.assertEqual(len(res_list.json()), 0)
+
+    def test_cannot_mark_unreleased_title_as_watched(self):
+        with patch(
+            "services.review_service.servicer.tmdb_service.get_movie_details",
+            return_value={"id": 888, "title": "Estreia Futura", "release_date": "2099-12-31"},
+        ):
+            res = self.client.post(
+                "/activity/watched/toggle",
+                json={"tmdb_id": 888, "media_type": "movie"},
+                headers=self.headers,
+            )
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("não estreou", res.json()["detail"].lower())
+
+        watched_list = database.get_user_watched(user_id="usr_test_api", username="testapi_user")
+        self.assertEqual(len(watched_list), 0)
+
+    def test_can_unmark_watched_even_if_future_release_date(self):
+        database.toggle_watched(
+            tmdb_id=889,
+            user_id="usr_test_api",
+            username="testapi_user",
+            media_type="movie",
+            movie_title="Já Marcado",
+        )
+        with patch(
+            "services.review_service.servicer.tmdb_service.get_movie_details",
+            return_value={"id": 889, "title": "Já Marcado", "release_date": "2099-12-31"},
+        ):
+            res = self.client.post(
+                "/activity/watched/toggle",
+                json={"tmdb_id": 889, "media_type": "movie"},
+                headers=self.headers,
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.json()["active"])
 
 
 if __name__ == "__main__":

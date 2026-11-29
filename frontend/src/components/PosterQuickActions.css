@@ -119,9 +119,14 @@
   white-space: nowrap;
 }
 
-.poster-action-btn:hover {
+.poster-action-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
   color: var(--white);
+}
+
+.poster-action-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 /* ACTIVE WATCHED BUTTON */

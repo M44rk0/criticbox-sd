@@ -78,6 +78,20 @@ def _build_activity_item_pb(item: dict) -> r_pb2.ActivityItem:
     )
 
 
+def _check_future_release_date(tmdb_id: int, media_type: str) -> tuple[dict | None, str | None]:
+    """Consulta metadados no TMDb e retorna a data caso o lançamento ainda seja futuro."""
+    try:
+        details = tmdb_service.get_movie_details(tmdb_id, media_type=media_type)
+        if details and details.get("release_date"):
+            today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            if details["release_date"] > today_str:
+                return details, details["release_date"]
+        return details, None
+    except Exception as e:
+        logger.warning("Falha ao verificar estreia do título %d: %s", tmdb_id, e)
+        return None, None
+
+
 class ReviewServiceServicer(r_pb2_grpc.ReviewServiceServicer):
     def __init__(self):
         try_init_service_db(database.init_db, "ReviewService", logger)
@@ -110,18 +124,12 @@ class ReviewServiceServicer(r_pb2_grpc.ReviewServiceServicer):
                 message="O identificador do usuário não pode estar em branco.",
             )
 
-        details = None
-        try:
-            details = tmdb_service.get_movie_details(request.tmdb_id, media_type=media_type)
-            if details and details.get("release_date"):
-                today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-                if details["release_date"] > today_str:
-                    return r_pb2.ReviewResponse(
-                        success=False,
-                        message=f"Este título ainda não estreou (data de lançamento: {details['release_date']}). Avaliações só são permitidas após a estreia oficial.",
-                    )
-        except Exception as e:
-            logger.warning("Falha ao verificar estreia do título %d: %s", request.tmdb_id, e)
+        details, future_date = _check_future_release_date(request.tmdb_id, media_type)
+        if future_date:
+            return r_pb2.ReviewResponse(
+                success=False,
+                message=f"Este título ainda não estreou (data de lançamento: {future_date}). Avaliações só são permitidas após a estreia oficial.",
+            )
 
         if details:
             movie_title = details.get("title") or getattr(request, "movie_title", "") or ""
@@ -255,17 +263,34 @@ class ReviewServiceServicer(r_pb2_grpc.ReviewServiceServicer):
 
     @traced_rpc()
     def ToggleWatched(self, request, context):
+        media_type = getattr(request, "media_type", "movie") or "movie"
+        username = getattr(request, "username", "") or ""
         logger.info(
             "ToggleWatched -> User: %s | ID: %d (%s)",
             request.user_id,
             request.tmdb_id,
-            request.media_type,
+            media_type,
         )
+        current_status = database.get_media_status(
+            tmdb_id=request.tmdb_id,
+            user_id=request.user_id,
+            username=username,
+            media_type=media_type,
+        )
+        if not current_status.get("is_watched", False):
+            _, future_date = _check_future_release_date(request.tmdb_id, media_type)
+            if future_date:
+                return r_pb2.ToggleActivityResponse(
+                    success=False,
+                    message=f"Este título ainda não estreou (data de lançamento: {future_date}). Só é possível marcar como assistido após a estreia oficial.",
+                    active=False,
+                )
+
         res = database.toggle_watched(
             tmdb_id=request.tmdb_id,
             user_id=request.user_id,
-            username=getattr(request, "username", "") or "",
-            media_type=getattr(request, "media_type", "movie") or "movie",
+            username=username,
+            media_type=media_type,
             movie_title=getattr(request, "movie_title", "") or "",
             poster_url=getattr(request, "poster_url", "") or "",
         )

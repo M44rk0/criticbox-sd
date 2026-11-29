@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, Heart } from 'lucide-react';
 import { useActivity } from '../context/ActivityContext';
+import { formatReleaseDate, isUnreleased } from '../utils/date';
 import './PosterQuickActions.css';
 
 export default function PosterQuickActions({
@@ -8,6 +9,7 @@ export default function PosterQuickActions({
   mediaType = 'movie',
   title = '',
   posterUrl = '',
+  releaseDate = '',
   userRating,
   hasReview,
   className = '',
@@ -16,6 +18,7 @@ export default function PosterQuickActions({
   const status = getCachedStatus(tmdbId, mediaType);
   const [busyWatched, setBusyWatched] = useState(false);
   const [busyFavorite, setBusyFavorite] = useState(false);
+  const unreleased = isUnreleased(releaseDate);
 
   const handleWatchedClick = async (e) => {
     e.stopPropagation();
@@ -23,7 +26,7 @@ export default function PosterQuickActions({
     if (busyWatched) return;
     setBusyWatched(true);
     try {
-      await toggleWatched({ tmdbId, mediaType, title, posterUrl });
+      await toggleWatched({ tmdbId, mediaType, title, posterUrl, releaseDate });
     } finally {
       setBusyWatched(false);
     }
@@ -72,8 +75,15 @@ export default function PosterQuickActions({
       <button
         type="button"
         className={`poster-action-btn poster-action-watched ${isWatched ? 'active' : ''}`}
+        disabled={unreleased && !isWatched}
         onClick={handleWatchedClick}
-        title={isWatched ? 'Assistido (clique para alternar)' : 'Marcar como assistido'}
+        title={
+          unreleased && !isWatched
+            ? `Disponível após a estreia em ${formatReleaseDate(releaseDate)}`
+            : isWatched
+              ? 'Assistido (clique para alternar)'
+              : 'Marcar como assistido'
+        }
         aria-label={isWatched ? 'Assistido' : 'Marcar como assistido'}
       >
         <Eye size={13} strokeWidth={isWatched ? 2.4 : 1.8} />

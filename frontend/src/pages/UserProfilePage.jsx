@@ -628,7 +628,7 @@ export default function UserProfilePage() {
       id: 'connections',
       label: 'CONEXÕES',
       icon: Users,
-      count: (profile.followers_count || 0) + (profile.following_count || 0),
+      count: null,
     },
   ];
 
@@ -1276,7 +1276,6 @@ export default function UserProfilePage() {
                       </div>
                       <div className="user-social-card-info">
                         <span className="user-social-card-name">{cleanUName}</span>
-                        <span className="user-social-card-role">Membro Criticbox</span>
                       </div>
                     </div>
                     <span className="user-social-card-arrow">→</span>

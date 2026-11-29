@@ -53,10 +53,10 @@ def toggle_watched(
         movie_title=official_title,
         poster_url=official_poster,
     )
-    if not res.get("success", False) and "avaliação registrada" in res.get("message", "").lower():
+    if not res.get("success", False):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=res.get("message", "Este título possui uma avaliação registrada."),
+            detail=res.get("message", "Não foi possível atualizar o status de assistido."),
         )
 
     return ToggleActivityResponse(**res)

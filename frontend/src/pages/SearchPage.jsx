@@ -268,7 +268,6 @@ export default function SearchPage() {
                       </div>
                       <div>
                         <div className="search-user-name">{u.username}</div>
-                        <div className="search-user-meta">Membro Criticbox</div>
                       </div>
                     </div>
                   ))}
@@ -293,6 +292,7 @@ export default function SearchPage() {
                       mediaType={m.media_type || 'movie'}
                       title={m.title}
                       posterUrl={m.poster_url}
+                      releaseDate={m.release_date}
                     />
                   </div>
                   <div className="movie-card-info">
